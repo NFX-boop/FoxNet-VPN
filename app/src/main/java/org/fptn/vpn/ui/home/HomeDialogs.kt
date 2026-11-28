@@ -3,6 +3,7 @@ package com.foxnet.app.ui.home
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,12 +22,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foxnet.app.R
 import com.foxnet.app.ui.common.HtmlLinkText
 import com.foxnet.app.ui.common.legacyDrawableBackground
+import com.foxnet.app.ui.theme.White
 
 /**
  * All the dialogs `HomeScreen` can show, extracted out of it so its own composable body stays
@@ -36,9 +39,15 @@ import com.foxnet.app.ui.common.legacyDrawableBackground
 @Composable
 fun TokenReminderDialog(onUpdateToken: () -> Unit, onLater: () -> Unit) {
     AlertDialog(
+        shape = RoundedCornerShape(24.dp),
+        containerColor = colorResource(R.color.better_background),
+        tonalElevation = 0.dp,
+        titleContentColor = White,
+        textContentColor = White,
+        iconContentColor = White,
         onDismissRequest = {}, // Not cancelable — the user must pick "Update" or "Later".
         title = { Text(stringResource(R.string.token_reminder_title)) },
-        text = { HtmlLinkText(html = stringResource(R.string.token_reminder_message)) },
+        text = { HtmlLinkText(html = stringResource(R.string.token_reminder_message), color = White, fontSize = 14.sp) },
         confirmButton = {
             TextButton(onClick = onUpdateToken) { Text(stringResource(R.string.token_reminder_update)) }
         },
@@ -51,6 +60,12 @@ fun TokenReminderDialog(onUpdateToken: () -> Unit, onLater: () -> Unit) {
 @Composable
 fun VpnSwitchDialog(onSwitch: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
+        shape = RoundedCornerShape(24.dp),
+        containerColor = colorResource(R.color.better_background),
+        tonalElevation = 0.dp,
+        titleContentColor = White,
+        textContentColor = White,
+        iconContentColor = White,
         onDismissRequest = onCancel,
         title = { Text(stringResource(R.string.vpn_switch_title)) },
         text = { Text(stringResource(R.string.vpn_switch_message)) },
@@ -66,6 +81,12 @@ fun VpnSwitchDialog(onSwitch: () -> Unit, onCancel: () -> Unit) {
 @Composable
 fun VpnSetupErrorDialog(onOk: () -> Unit, onOpenVpnSettings: () -> Unit) {
     AlertDialog(
+        shape = RoundedCornerShape(24.dp),
+        containerColor = colorResource(R.color.better_background),
+        tonalElevation = 0.dp,
+        titleContentColor = White,
+        textContentColor = White,
+        iconContentColor = White,
         onDismissRequest = onOk,
         title = { Text(stringResource(R.string.vpn_setup_error_title)) },
         text = { Text(stringResource(R.string.vpn_setup_error_message)) },
@@ -92,6 +113,12 @@ fun BackgroundSetupDialog(
 ) {
     val maxDialogContentHeight = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
     AlertDialog(
+        shape = RoundedCornerShape(24.dp),
+        containerColor = colorResource(R.color.better_background),
+        tonalElevation = 0.dp,
+        titleContentColor = White,
+        textContentColor = White,
+        iconContentColor = White,
         onDismissRequest = onDismiss,
         text = {
             Column(
@@ -179,6 +206,12 @@ fun ConnectFailedHelpDialog(
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
+        shape = RoundedCornerShape(24.dp),
+        containerColor = colorResource(R.color.better_background),
+        tonalElevation = 0.dp,
+        titleContentColor = White,
+        textContentColor = White,
+        iconContentColor = White,
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.connect_failed_help_title)) },
         text = {

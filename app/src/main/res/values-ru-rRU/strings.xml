@@ -77,7 +77,7 @@
     <string name="reconnect_action">Переподключиться</string>
     <string name="token_was_updated">Токен был обновлен!</string>
     <string name="token_reminder_title">Обновите токен</string>
-    <string name="token_reminder_message"><![CDATA[Токен давно не обновлялся.<br/><br/>Получите новый у <a href="https://t.me/fptn_bot">@fptn_bot</a> командой <b><font color="#31F4EC">/token</font></b> и вставьте его.]]></string>
+    <string name="token_reminder_message"><![CDATA[Токен не обновлялся 14 дней или дольше. Если нужен новый токен, обратитесь к команде FoxNet VPN через <a href="https://t.me/FoxNetVPN">наш канал в Telegram</a>, затем обновите его в приложении.]]></string>
     <string name="token_reminder_update">Обновить токен</string>
     <string name="token_reminder_later">Позже</string>
     <string name="token_saving_failed">Неверный формат токена!</string>
@@ -347,4 +347,14 @@
     <string name="qr_retry">Повторить</string>
     <string name="qr_processing">Чтение QR-кода…</string>
     <string name="qr_import_failed">Не удалось применить токен. Повторите попытку или введите его вручную.</string>
+    <string name="token_error_sheet_title">Проверьте токен доступа</string>
+    <string name="token_error_sheet_auth">Сервер отклонил токен. Возможно, срок его действия истёк или токен был заменён.</string>
+    <string name="token_error_sheet_empty_title">Нет доступных серверов</string>
+    <string name="token_error_sheet_empty">В токене нет доступных серверов.</string>
+    <string name="token_error_sheet_help">Получите актуальный токен у команды FoxNet VPN и обновите его в приложении.</string>
+    <string name="token_error_open_channel">Открыть канал в Telegram</string>
+    <string name="token_error_have_token">Обновить токен</string>
+    <string name="token_error_close">Закрыть</string>
+    <string name="token_error_blocked">Чтобы обновить токен, сначала отключите VPN.</string>
+    <string name="token_channel_unavailable">Не удалось открыть Telegram. Перейдите на t.me/FoxNetVPN вручную.</string>
 </resources>

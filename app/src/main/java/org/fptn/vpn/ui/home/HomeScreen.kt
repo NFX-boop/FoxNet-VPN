@@ -40,10 +40,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,10 +132,13 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val snackbarHostState = remember { SnackbarHostState() }
 
     val serviceState by viewModel.serviceStateMutableLiveData.observeAsState(FptnServiceState.INITIAL)
     val connectionState = serviceState.connectionState
+    val tokenError = serviceState.exception?.errorCode?.takeIf { ErrorCode.isNeedToOfferRefreshToken(it) }
+    // A disconnect may publish the same error twice (for example after resetting server selection).
+    // Remember dismissal across recompositions, configuration changes and navigation.
+    var dismissedTokenError by rememberSaveable { mutableStateOf<String?>(null) }
     val serverEntities by viewModel.serverDtoListLiveData.observeAsState(emptyList())
     val timerText by viewModel.timerTextLiveData.observeAsState(stringResource(R.string.zero_time))
     val downloadSpeed by viewModel.downloadSpeedAsStringLiveData.observeAsState(stringResource(R.string.zero_speed))
@@ -231,6 +231,7 @@ fun HomeScreen(
     fun onToggleConnectClick() {
         Log.i(FOXNET_DIAG_TAG, "CONNECT_BUTTON_TAP state=$connectionState")
         if (connectionState == ConnectionState.DISCONNECTED) {
+            dismissedTokenError = null
             if (SniCheckerService.getStaticState() == SniCheckerServiceState.ACTIVE) {
                 Toast.makeText(context, R.string.cannot_connect_sni_check_active, Toast.LENGTH_SHORT).show()
                 onNavigateBypassMethods()
@@ -353,24 +354,18 @@ fun HomeScreen(
     }
 
     LaunchedEffect(serviceState) {
+        if (connectionState == ConnectionState.CONNECTING ||
+            connectionState == ConnectionState.CONNECTED ||
+            connectionState == ConnectionState.RECONNECTING ||
+            connectionState == ConnectionState.WAITING_FOR_NETWORK
+        ) {
+            dismissedTokenError = null
+        }
         val exception = serviceState.exception ?: return@LaunchedEffect
         when {
             exception.errorCode == ErrorCode.VPN_INTERFACE_ERROR -> showVpnSetupErrorDialog = true
-            ErrorCode.isNeedToOfferRefreshToken(exception.errorCode) -> {
-                val result = snackbarHostState.showSnackbar(
-                    message = statusText,
-                    actionLabel = context.getString(R.string.refresh_token),
-                    duration = SnackbarDuration.Long,
-                )
-                if (result == SnackbarResult.ActionPerformed) {
-                    context.startActivity(
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            context.getString(R.string.telegram_bot_link).toUri()
-                        )
-                    )
-                }
-            }
+            // Token errors are rendered by the independent modal sheet below, not a Snackbar.
+            ErrorCode.isNeedToOfferRefreshToken(exception.errorCode) -> Unit
 
             connectionState == ConnectionState.DISCONNECTED && ErrorCode.isServerUnreachable(exception.errorCode) -> {
                 if (SharedPrefUtils.getConnectFailedHelpEnabled(context) &&
@@ -518,7 +513,9 @@ fun HomeScreen(
                     )
 
                     Text(
-                        text = statusText,
+                        text = if (tokenError != null && connectionState == ConnectionState.DISCONNECTED) {
+                            stringResource(R.string.disconnected)
+                        } else statusText,
                         color = if (connectionState == ConnectionState.CONNECTED) Secondary else White,
                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
                     )
@@ -574,11 +571,31 @@ fun HomeScreen(
             )
         }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 56.dp),
+    }
+
+    // A separate modal layer keeps the home layout (including Auto) in place.
+    // Avoid stacking it with existing permission/setup dialogs.
+    if (tokenError != null &&
+        (connectionState == ConnectionState.DISCONNECTED || connectionState == ConnectionState.BLOCKED) &&
+        dismissedTokenError != tokenError.name &&
+        !showShareDialog && !showTokenReminderDialog && !showVpnSwitchDialog &&
+        !showVpnSetupErrorDialog && !showBackgroundSetupDialog && !showConnectFailedHelpDialog
+    ) {
+        TokenErrorSheet(
+            emptyServers = tokenError == ErrorCode.SERVER_LIST_NULL_OR_EMPTY,
+            allowUpdate = !activeState,
+            onOpenChannel = {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, context.getString(R.string.telegram_bot_link).toUri()))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    Toast.makeText(context, R.string.token_channel_unavailable, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onUpdate = {
+                dismissedTokenError = tokenError.name
+                onNavigateUpdateToken()
+            },
+            onDismiss = { dismissedTokenError = tokenError.name },
         )
     }
 
