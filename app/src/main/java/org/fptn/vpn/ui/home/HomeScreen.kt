@@ -512,11 +512,13 @@ fun HomeScreen(
                             ) { onToggleConnectClick() },
                     )
 
-                    Text(
+                    AnimatedConnectionStatus(
                         text = if (tokenError != null && connectionState == ConnectionState.DISCONNECTED) {
                             stringResource(R.string.disconnected)
                         } else statusText,
                         color = if (connectionState == ConnectionState.CONNECTED) Secondary else White,
+                        animate = isResumed && connectionState == ConnectionState.CONNECTING &&
+                            statusText == stringResource(R.string.connecting),
                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
                     )
 

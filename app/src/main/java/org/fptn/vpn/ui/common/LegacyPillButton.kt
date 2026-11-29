@@ -2,11 +2,15 @@ package com.foxnet.app.ui.common
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -33,7 +37,32 @@ fun LegacyPillButton(
     bold: Boolean = false,
     contentPadding: Dp = 8.dp,
     enabled: Boolean = true,
+    uniformActionSize: Boolean = false,
 ) {
+    // Opt in only on the token and backup screens. All legacy callers retain their layout.
+    if (uniformActionSize) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .alpha(if (enabled) 1f else 0.5f)
+                .legacyDrawableBackground(backgroundDrawable)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(
+                text = text,
+                style = TextStyle(
+                    color = textColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                ),
+            )
+        }
+        return
+    }
     BasicText(
         text = text,
         modifier = modifier

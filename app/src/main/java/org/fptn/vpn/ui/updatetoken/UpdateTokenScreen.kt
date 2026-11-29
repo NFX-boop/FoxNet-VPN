@@ -258,6 +258,7 @@ fun UpdateTokenScreen(
                 horizontalArrangement = Arrangement.Center,
             ) {
                 LegacyPillButton(
+                    uniformActionSize = true,
                     text = stringResource(R.string.cancel_button),
                     backgroundDrawable = R.drawable.round_back_secondary_cancel_100,
                     textColor = Primary,
@@ -267,6 +268,7 @@ fun UpdateTokenScreen(
                         .padding(end = 8.dp),
                 )
                 LegacyPillButton(
+                    uniformActionSize = true,
                     text = stringResource(R.string.save_button),
                     backgroundDrawable = R.drawable.round_back_secondary_100,
                     textColor = Primary,

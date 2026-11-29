@@ -386,4 +386,6 @@
     <string name="per_app_load_failed">Could not load application rules.</string>
     <string name="per_app_retry">Retry</string>
     <string name="per_app_no_apps">No apps to display</string>
+    <string name="custom_dns_field_label">DNS IPv4 address</string>
+    <string name="custom_dns_field_example">For example, 8.8.8.8</string>
 </resources>

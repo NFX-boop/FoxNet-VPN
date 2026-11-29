@@ -152,22 +152,20 @@ fun BackupSettingsScreen(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     LegacyPillButton(
+                        uniformActionSize = true,
                         text = stringResource(R.string.backup_save_button),
                         backgroundDrawable = R.drawable.round_back_secondary_100,
                         textColor = Primary,
-                        bold = true,
-                        contentPadding = 12.dp,
                         onClick = { onSaveToFile(createFileLauncher) },
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = 8.dp),
                     )
                     LegacyPillButton(
+                        uniformActionSize = true,
                         text = stringResource(R.string.backup_share_button),
                         backgroundDrawable = R.drawable.round_back_secondary_cancel_100,
                         textColor = Primary,
-                        bold = true,
-                        contentPadding = 12.dp,
                         onClick = { onShare(context) },
                         modifier = Modifier
                             .weight(1f)
@@ -198,11 +196,10 @@ fun BackupSettingsScreen(
                     modifier = Modifier.padding(bottom = 6.dp),
                 )
                 LegacyPillButton(
+                    uniformActionSize = true,
                     text = stringResource(R.string.backup_restore_button),
                     backgroundDrawable = R.drawable.round_back_secondary_100,
                     textColor = Primary,
-                    bold = true,
-                    contentPadding = 12.dp,
                     onClick = { onLoadFromFile(openFileLauncher) },
                 )
             }

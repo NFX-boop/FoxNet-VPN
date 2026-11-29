@@ -369,4 +369,6 @@
     <string name="per_app_load_failed">Не удалось загрузить правила приложений.</string>
     <string name="per_app_retry">Повторить</string>
     <string name="per_app_no_apps">Нет приложений для отображения</string>
+    <string name="custom_dns_field_label">IPv4-адрес DNS</string>
+    <string name="custom_dns_field_example">Например, 8.8.8.8</string>
 </resources>

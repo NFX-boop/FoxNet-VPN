@@ -23,12 +23,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -37,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -59,6 +62,8 @@ import com.foxnet.app.ui.common.ShareDialog
 import com.foxnet.app.ui.common.findActivity
 import com.foxnet.app.ui.common.legacyDrawableBackground
 import com.foxnet.app.ui.theme.Primary
+import com.foxnet.app.ui.theme.Secondary
+import com.foxnet.app.ui.theme.Hint
 import com.foxnet.app.ui.theme.White
 import com.foxnet.app.utils.SharedPrefUtils
 
@@ -298,7 +303,7 @@ fun ExperimentalSettingsScreen(
                     },
                 )
                 if (customDnsEnabled) {
-                    TextField(
+                    OutlinedTextField(
                         value = customDnsInput,
                         onValueChange = { value ->
                             val filtered = value.filter { it.isDigit() || it == '.' }
@@ -307,13 +312,33 @@ fun ExperimentalSettingsScreen(
                                 SharedPrefUtils.saveCustomDnsIpv4(context, filtered)
                             }
                         },
-                        placeholder = { Text(stringResource(R.string.custom_dns_hint)) },
+                        label = { Text(stringResource(R.string.custom_dns_field_label), fontSize = 12.sp) },
+                        placeholder = { Text(stringResource(R.string.custom_dns_field_example), fontSize = 14.sp) },
                         isError = customDnsInput.isNotEmpty() && !customDnsValid,
-                        supportingText = {
-                            if (customDnsInput.isNotEmpty() && !customDnsValid) {
-                                Text(stringResource(R.string.custom_dns_invalid))
-                            }
-                        },
+                        supportingText = if (customDnsInput.isNotEmpty() && !customDnsValid) {
+                            { Text(stringResource(R.string.custom_dns_invalid), fontSize = 12.sp) }
+                        } else null,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = White,
+                            unfocusedTextColor = White,
+                            errorTextColor = White,
+                            focusedContainerColor = Primary,
+                            unfocusedContainerColor = Primary,
+                            errorContainerColor = Primary,
+                            cursorColor = Secondary,
+                            errorCursorColor = Color(0xFFE77C7C),
+                            focusedBorderColor = Secondary,
+                            unfocusedBorderColor = Color(0xFF64748B),
+                            errorBorderColor = Color(0xFFE77C7C),
+                            focusedLabelColor = Secondary,
+                            unfocusedLabelColor = Hint,
+                            errorLabelColor = Color(0xFFE77C7C),
+                            focusedPlaceholderColor = Hint,
+                            unfocusedPlaceholderColor = Hint,
+                            errorPlaceholderColor = Hint,
+                            errorSupportingTextColor = Color(0xFFE77C7C),
+                        ),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier

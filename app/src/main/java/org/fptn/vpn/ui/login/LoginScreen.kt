@@ -223,6 +223,7 @@ fun LoginScreen(
         )
 
         LegacyPillButton(
+            uniformActionSize = true,
             text = stringResource(R.string.login_button),
             backgroundDrawable = R.drawable.round_back_secondary_100,
             textColor = Primary,
