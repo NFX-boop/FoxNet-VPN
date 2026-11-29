@@ -364,4 +364,9 @@
     <string name="per_app_rules_hint">Приложения с замком управляются правилами исключений.</string>
     <string name="per_app_clear_search">Очистить поиск</string>
     <string name="per_app_no_search_results">Приложения не найдены</string>
+    <string name="per_app_saving">Сохранение правил…</string>
+    <string name="per_app_save_failed">Не удалось сохранить правила.</string>
+    <string name="per_app_load_failed">Не удалось загрузить правила приложений.</string>
+    <string name="per_app_retry">Повторить</string>
+    <string name="per_app_no_apps">Нет приложений для отображения</string>
 </resources>

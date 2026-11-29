@@ -22,93 +22,126 @@ package com.foxnet.app.ui.perappvpn
 
 import android.app.Application
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.elvishew.xlog.XLog
 import com.foxnet.app.database.AppDatabase
-import com.foxnet.app.database.entity.AppInfoEntity
 import com.foxnet.app.enums.PerAppVpnMode
 import com.foxnet.app.utils.AppExclusion
 import com.foxnet.app.utils.SharedPrefUtils
 
 class PerAppVpnModeViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        private const val TAG = "PerAppVpnModeViewModel"
+        private val storage = AppRuleWriteQueue()
+    }
 
-    val perAppVpnModeMutableLiveData =
-        MutableLiveData(SharedPrefUtils.getPerAppVPNMode(application))
-
+    val perAppVpnModeMutableLiveData = MutableLiveData(SharedPrefUtils.getPerAppVPNMode(application))
     val appListMutableLiveData = MutableLiveData<List<AppInfo>>(emptyList())
+    val loading = MutableLiveData(true)
+    val loadFailed = MutableLiveData(false)
+    val pendingSaves = MutableLiveData(0)
+    val saveFailed = MutableLiveData(false)
 
     private val appDatabase = AppDatabase.getInstance(application)
-
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var allLoadedApps: List<AppInfo> = emptyList()
-
+    private var loadInProgress = false
     var showSystemApps: Boolean = SharedPrefUtils.getShowSystemApps(application)
         private set
 
+    // Screen calls these methods on main. Publish the mode synchronously, avoiding a stale
+    // postValue window between choosing a mode and tapping an app.
     fun setPerAppVpnMode(perAppVpnMode: PerAppVpnMode) {
-        perAppVpnModeMutableLiveData.postValue(perAppVpnMode)
         SharedPrefUtils.savePerAppVPNMode(getApplication(), perAppVpnMode)
+        perAppVpnModeMutableLiveData.value = perAppVpnMode
     }
 
     fun setShowSystemApps(show: Boolean) {
         showSystemApps = show
         SharedPrefUtils.saveShowSystemApps(getApplication(), show)
-        appListMutableLiveData.postValue(allLoadedApps.filter { showSystemApps || !it.isSystemApp })
+        publishApps()
+    }
+
+    private fun publishApps() {
+        appListMutableLiveData.value = allLoadedApps.filter { showSystemApps || !it.isSystemApp }
     }
 
     fun loadInstalledApps(pm: PackageManager) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val savedAppsMap = appDatabase.appInfoDAO().getAll().associateBy(
-                keySelector = { it.packageName },
-                valueTransform = { entity ->
-                    AppInfo(entity.packageName).apply {
-                        isAllowed = entity.isAllowed
-                        isDisallowed = entity.isDisallowed
-                    }
-                },
-            )
-
-            val application = getApplication<Application>()
-            val thisAppPackageName = application.packageName
-            val exclusion = AppExclusion(application)
-            val packages = application.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-
-            val apps = packages
-                .filterNot { it.packageName.equals(thisAppPackageName, ignoreCase = true) }
-                .map { appInfo ->
-                    (savedAppsMap[appInfo.packageName] ?: AppInfo(appInfo.packageName)).apply {
-                        icon = appInfo.loadIcon(pm)
-                        label = appInfo.loadLabel(pm).toString()
-                        isSystemApp = pm.getLaunchIntentForPackage(appInfo.packageName) == null
-                        isForcedExcluded = exclusion.isExcluded(appInfo.packageName)
-                    }
+        if (loadInProgress || (pendingSaves.value ?: 0) > 0 || saveFailed.value == true) return
+        loadInProgress = true
+        loading.value = true
+        loadFailed.value = false
+        viewModelScope.launch {
+            try {
+                val apps = withContext(storage.dispatcher) {
+                    val savedAppsMap = appDatabase.appInfoDAO().getAll().associateBy { it.packageName }
+                    val application = getApplication<Application>()
+                    val exclusion = AppExclusion(application)
+                    application.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+                        .filterNot { it.packageName.equals(application.packageName, ignoreCase = true) }
+                        .map { info ->
+                            AppInfo(info.packageName).apply {
+                                savedAppsMap[info.packageName]?.let { saved ->
+                                    isAllowed = saved.isAllowed
+                                    isDisallowed = saved.isDisallowed
+                                }
+                                icon = info.loadIcon(pm)
+                                label = info.loadLabel(pm).toString()
+                                isSystemApp = pm.getLaunchIntentForPackage(info.packageName) == null
+                                isForcedExcluded = exclusion.isExcluded(info.packageName)
+                            }
+                        }
                 }
-                .sortedWith { a, b -> a.label.compareTo(b.label, ignoreCase = true) }
-
-            allLoadedApps = apps
-            appListMutableLiveData.postValue(apps.filter { showSystemApps || !it.isSystemApp })
+                allLoadedApps = apps
+                publishApps()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                XLog.tag(TAG).e("Could not load installed application rules")
+                loadFailed.value = true
+            } finally {
+                loading.value = false
+                loadInProgress = false
+            }
         }
     }
 
-    fun saveSelectedApps() {
-        val perAppVpnMode = perAppVpnModeMutableLiveData.value
-        // save app list only if selected mode
-        if (perAppVpnMode == PerAppVpnMode.EXCEPT_DISALLOWED || perAppVpnMode == PerAppVpnMode.ONLY_ALLOWED) {
-            // use the full list: appListMutableLiveData is filtered by showSystemApps,
-            // saving it would drop rules for hidden system apps
-            val appInfoList = allLoadedApps
-            viewModelScope.launch(Dispatchers.IO) {
-                if (appInfoList.isNotEmpty()) {
-                    val entities = appInfoList.map {
-                        AppInfoEntity.of(it.packageName, it.isAllowed, it.isDisallowed)
-                    }
-                    val appInfoDAO = appDatabase.appInfoDAO()
-                    appInfoDAO.deleteAll() // delete all previous records
-                    appInfoDAO.insertAll(entities)
-                }
-            }
+    fun toggleApp(app: AppInfo, displayedMode: PerAppVpnMode) {
+        if (loading.value == true || loadFailed.value == true || app.isForcedExcluded ||
+            allLoadedApps.none { it === app } || perAppVpnModeMutableLiveData.value != displayedMode) return
+        when (displayedMode) {
+            PerAppVpnMode.ONLY_ALLOWED -> app.isAllowed = !app.isAllowed
+            PerAppVpnMode.EXCEPT_DISALLOWED -> app.isDisallowed = !app.isDisallowed
+            else -> return
         }
+        saveSelectedApps()
+    }
+
+    fun saveSelectedApps() {
+        if (loading.value == true || loadFailed.value == true || allLoadedApps.isEmpty()) return
+        val mode = perAppVpnModeMutableLiveData.value
+        if (mode != PerAppVpnMode.EXCEPT_DISALLOWED && mode != PerAppVpnMode.ONLY_ALLOWED) return
+
+        // Capture BOTH mode flags for every installed app on main, including hidden system apps.
+        // Never hand mutable AppInfo objects to a background writer.
+        val snapshot = AppRulePersistence.snapshot(allLoadedApps)
+        pendingSaves.value = (pendingSaves.value ?: 0) + 1
+        storage.enqueue(
+            write = { AppRulePersistence.replaceAll(appDatabase, snapshot) },
+            completed = { success ->
+                mainHandler.post {
+                    pendingSaves.value = ((pendingSaves.value ?: 1) - 1).coerceAtLeast(0)
+                    saveFailed.value = !success
+                    if (!success) XLog.tag(TAG).e("Could not save application routing rules")
+                }
+            },
+        )
     }
 }

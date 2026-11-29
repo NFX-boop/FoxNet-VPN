@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import androidx.activity.compose.BackHandler
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +39,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +90,15 @@ fun PerAppVpnModeScreen(
     val context = LocalContext.current
     val mode by viewModel.perAppVpnModeMutableLiveData.observeAsState(PerAppVpnMode.OFF)
     val apps by viewModel.appListMutableLiveData.observeAsState(emptyList())
+    val loading by viewModel.loading.observeAsState(true)
+    val loadFailed by viewModel.loadFailed.observeAsState(false)
+    val pendingSaves by viewModel.pendingSaves.observeAsState(0)
+    val saveFailed by viewModel.saveFailed.observeAsState(false)
+    val saving = pendingSaves > 0
+    val appEditingEnabled = !loading && !loadFailed
+    BackHandler(enabled = saving) {
+        Toast.makeText(context, R.string.per_app_saving, Toast.LENGTH_SHORT).show()
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(viewModel.showSystemApps) }
     var splitTunnelEnabled by remember { mutableStateOf(SharedPrefUtils.getSplitTunnelDomainsEnabled(context)) }
@@ -101,15 +113,7 @@ fun PerAppVpnModeScreen(
             .sortedWith { a, b -> AppLabelOrder.compare(a.label, a.packageName, b.label, b.packageName) }
     }
 
-    fun onToggle(app: AppInfo) {
-        if (app.isForcedExcluded) return
-        when (mode) {
-            PerAppVpnMode.ONLY_ALLOWED -> app.isAllowed = !app.isAllowed
-            PerAppVpnMode.EXCEPT_DISALLOWED -> app.isDisallowed = !app.isDisallowed
-            else -> return
-        }
-        viewModel.saveSelectedApps()
-    }
+    fun onToggle(app: AppInfo) { viewModel.toggleApp(app, mode) }
 
     Column(
         modifier = Modifier.fillMaxSize()
@@ -219,23 +223,45 @@ fun PerAppVpnModeScreen(
                         stringResource(R.string.per_app_rules_hint), color = Hint, fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 2.dp),
                     )
+                    if (saving || saveFailed) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(if (saving) R.string.per_app_saving else R.string.per_app_save_failed),
+                                color = White, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                            )
+                            if (!saving && saveFailed) {
+                                TextButton(onClick = { viewModel.saveSelectedApps() }) {
+                                    Text(stringResource(R.string.per_app_retry), color = Secondary)
+                                }
+                            }
+                        }
+                    }
                     HorizontalDivider(color = Hint.copy(alpha = 0.18f))
                 }
             }
-            if (apps.isEmpty()) {
+            if (loading) {
                 item(key = "loading-apps") {
                     Box(modifier = Modifier.fillMaxWidth().background(cardColor).padding(16.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Secondary)
                     }
                 }
+            } else if (loadFailed) {
+                item(key = "load-failed") {
+                    Column(modifier = Modifier.fillMaxWidth().background(cardColor).padding(16.dp)) {
+                        Text(stringResource(R.string.per_app_load_failed), color = White, fontSize = 14.sp)
+                        TextButton(onClick = { viewModel.loadInstalledApps(context.packageManager) }) {
+                            Text(stringResource(R.string.per_app_retry), color = Secondary)
+                        }
+                    }
+                }
             } else if (displayApps.isEmpty()) {
                 item(key = "empty-apps") {
-                    Text(stringResource(R.string.per_app_no_search_results), color = Hint, fontSize = 14.sp,
+                    Text(stringResource(if (searchQuery.isNotBlank()) R.string.per_app_no_search_results else R.string.per_app_no_apps), color = Hint, fontSize = 14.sp,
                         modifier = Modifier.fillMaxWidth().background(cardColor).padding(16.dp))
                 }
             } else {
                 items(displayApps, key = { "app:" + it.packageName }) { app ->
-                    AppRow(app, mode, onToggle = { onToggle(app) }, modifier = Modifier.background(cardColor))
+                    AppRow(app, mode, onToggle = { onToggle(app) }, editingEnabled = appEditingEnabled, modifier = Modifier.background(cardColor))
                 }
             }
             item(key = "apps-footer") {
@@ -250,6 +276,8 @@ fun PerAppVpnModeScreen(
             onNavigateHome = onNavigateHome,
             onNavigateSettings = onNavigateSettings,
             onShare = { showShareDialog = true },
+            homeEnabled = !saving,
+            settingsEnabled = !saving,
         )
     }
 
@@ -309,7 +337,7 @@ private fun FoxNetSwitchColors() = SwitchDefaults.colors(
 )
 
 @Composable
-private fun AppRow(app: AppInfo, mode: PerAppVpnMode, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+private fun AppRow(app: AppInfo, mode: PerAppVpnMode, onToggle: () -> Unit, editingEnabled: Boolean, modifier: Modifier = Modifier) {
     val forcedExcluded = app.isForcedExcluded
     val checked = when {
         forcedExcluded -> mode == PerAppVpnMode.EXCEPT_DISALLOWED
@@ -347,7 +375,7 @@ private fun AppRow(app: AppInfo, mode: PerAppVpnMode, onToggle: () -> Unit, modi
         Switch(
             checked = checked,
             onCheckedChange = { onToggle() },
-            enabled = !forcedExcluded && mode != PerAppVpnMode.OFF,
+            enabled = editingEnabled && !forcedExcluded && mode != PerAppVpnMode.OFF,
             colors = FoxNetSwitchColors(),
             modifier = Modifier.semantics { contentDescription = app.label + ", " + subtitle },
         )
