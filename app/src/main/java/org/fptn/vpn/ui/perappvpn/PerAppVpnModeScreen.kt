@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -21,14 +24,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -36,16 +41,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,19 +70,14 @@ import com.foxnet.app.ui.common.LinkifiedText
 import com.foxnet.app.ui.common.MultilineTextInputDialog
 import com.foxnet.app.ui.common.ShareDialog
 import com.foxnet.app.ui.common.legacyDrawableBackground
-import com.foxnet.app.ui.theme.Gray
+import com.foxnet.app.ui.theme.Hint
 import com.foxnet.app.ui.theme.Primary
-import com.foxnet.app.ui.theme.TealAccent
+import com.foxnet.app.ui.theme.Secondary
 import com.foxnet.app.ui.theme.White
 import com.foxnet.app.utils.SharedPrefUtils
 
 private const val TAG = "PerAppVpnModeScreen"
 
-/**
- * Compose port of the legacy `PerAppVpnModeActivity` / `settings_per_app_vpnmode_layout.xml`.
- * Reuses [PerAppVpnModeViewModel] unchanged; the search/sort/toggle logic that used to live in
- * `AppInfoListAdapter` is reproduced here since a RecyclerView adapter has no Compose analogue.
- */
 @Composable
 fun PerAppVpnModeScreen(
     onNavigateHome: () -> Unit,
@@ -81,215 +87,163 @@ fun PerAppVpnModeScreen(
     val context = LocalContext.current
     val mode by viewModel.perAppVpnModeMutableLiveData.observeAsState(PerAppVpnMode.OFF)
     val apps by viewModel.appListMutableLiveData.observeAsState(emptyList())
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(viewModel.showSystemApps) }
     var splitTunnelEnabled by remember { mutableStateOf(SharedPrefUtils.getSplitTunnelDomainsEnabled(context)) }
     var showSplitTunnelDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
-    // Bumped after mutating an AppInfo in place (it's a plain mutable Java object shared with
-    // the ViewModel, not Compose state), to force the derived list below to recompute.
-    var toggleVersion by remember { mutableIntStateOf(0) }
+    val cardColor = colorResource(R.color.better_background)
 
-    LaunchedEffect(Unit) {
-        viewModel.loadInstalledApps(context.packageManager)
-    }
+    LaunchedEffect(Unit) { viewModel.loadInstalledApps(context.packageManager) }
 
-    val displayApps = remember(apps, mode, searchQuery, toggleVersion) {
-        apps
-            .filter { searchQuery.isEmpty() || it.label.contains(searchQuery, ignoreCase = true) }
-            .sortedWith(
-                compareByDescending<AppInfo> { isActive(it, mode) }
-                    .thenBy { it.label.lowercase() },
-            )
+    val displayApps = remember(apps, searchQuery) {
+        apps.filter { it.label.contains(searchQuery.trim(), ignoreCase = true) }
+            .sortedWith { a, b -> AppLabelOrder.compare(a.label, a.packageName, b.label, b.packageName) }
     }
 
     fun onToggle(app: AppInfo) {
+        if (app.isForcedExcluded) return
         when (mode) {
             PerAppVpnMode.ONLY_ALLOWED -> app.isAllowed = !app.isAllowed
             PerAppVpnMode.EXCEPT_DISALLOWED -> app.isDisallowed = !app.isDisallowed
-            else -> Unit
+            else -> return
         }
-        toggleVersion++
         viewModel.saveSelectedApps()
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = Modifier.fillMaxSize()
             .legacyDrawableBackground(R.drawable.application_background)
-            // Excludes the bottom side deliberately: BottomNavBar consumes the navigation-bar
-            // inset itself so its background reaches the real screen edge instead of floating
-            // above it with the screen background showing through underneath (see
-            // BottomNavBar's window insets listener).
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_per_app_vpn_mode),
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(top = 30.dp)
-                    .size(80.dp),
-            )
-            Text(
-                text = stringResource(R.string.per_app_vpn_settings_title),
-                color = White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-            )
-
-            // Split tunneling card
-            SettingsCard {
-                Text(
-                    text = stringResource(R.string.split_tunnel_title),
-                    color = White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 4.dp, start = 4.dp),
-                )
+        // A single lazy list: headers and app rows share one scroll, bottom navigation stays fixed.
+        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
+            item(key = "page-header") {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LinkifiedText(
-                        text = stringResource(R.string.split_tunnel_enable),
-                        linkText = stringResource(R.string.split_tunnel_enable_link),
-                        onLinkClick = { showSplitTunnelDialog = true },
-                        color = White,
-                        fontSize = 14.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = splitTunnelEnabled,
-                        onCheckedChange = {
-                            splitTunnelEnabled = it
-                            SharedPrefUtils.saveSplitTunnelDomainsEnabled(context, it)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Primary,
-                            uncheckedThumbColor = Primary,
-                        ),
-                    )
+                    Image(painterResource(R.drawable.ic_per_app_vpn_mode), null, Modifier.size(36.dp))
+                    Text(stringResource(R.string.per_app_vpn_settings_title), color = White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                 }
             }
-
-            // Per-app VPN method card
-            SettingsCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_per_app_vpn_mode),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .padding(start = 4.dp, end = 12.dp)
-                            .size(32.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.per_app_vpn_mode_title),
-                        color = White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 12.dp, top = 8.dp)
-                        .selectableGroup(),
-                ) {
-                    PerAppVpnModeRadioRow(
-                        label = stringResource(R.string.only_allowed_apps_mode_radio_button_label),
-                        info = stringResource(R.string.only_allowed_radio_button_label_additional_info),
-                        selected = mode == PerAppVpnMode.ONLY_ALLOWED,
-                        onSelect = {
-                            XLog.tag(TAG).i("Per-app VPN mode changed [mode=ONLY_ALLOWED]")
-                            viewModel.setPerAppVpnMode(PerAppVpnMode.ONLY_ALLOWED)
-                        },
-                    )
-                    PerAppVpnModeRadioRow(
-                        label = stringResource(R.string.disallowed_apps_radio_button_label),
-                        info = stringResource(R.string.disallowed_apps_radio_button_label_additional_info),
-                        selected = mode == PerAppVpnMode.EXCEPT_DISALLOWED,
-                        onSelect = {
-                            XLog.tag(TAG).i("Per-app VPN mode changed [mode=EXCEPT_DISALLOWED]")
-                            viewModel.setPerAppVpnMode(PerAppVpnMode.EXCEPT_DISALLOWED)
-                        },
-                    )
-                }
-            }
-
-            // Select apps list card (legacy quirk: this is always shown, never hidden, in any mode)
-            SettingsCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_search_24),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = White, fontSize = 14.sp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 6.dp),
-                        decorationBox = { inner ->
-                            if (searchQuery.isEmpty()) {
-                                Text(stringResource(R.string.search_apps_hint), color = Gray, fontSize = 14.sp)
-                            }
-                            inner()
-                        },
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.show_system_apps_label),
-                        color = Gray,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = showSystemApps,
-                        onCheckedChange = {
-                            showSystemApps = it
-                            viewModel.setShowSystemApps(it)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Primary,
-                            uncheckedThumbColor = Primary,
-                        ),
-                    )
-                }
-
-                if (apps.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+            item(key = "domains") {
+                SettingsCard {
+                    Text(stringResource(R.string.split_tunnel_title), color = White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        LinkifiedText(
+                            text = stringResource(R.string.split_tunnel_enable),
+                            linkText = stringResource(R.string.split_tunnel_enable_link),
+                            onLinkClick = { showSplitTunnelDialog = true },
+                            color = White, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = splitTunnelEnabled,
+                            onCheckedChange = {
+                                splitTunnelEnabled = it
+                                SharedPrefUtils.saveSplitTunnelDomainsEnabled(context, it)
+                            },
+                            colors = FoxNetSwitchColors(),
+                        )
                     }
-                } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth().height(400.dp)) {
-                        items(displayApps, key = { it.packageName }) { app ->
-                            AppRow(app = app, mode = mode, onToggle = { onToggle(app) })
+                }
+            }
+            item(key = "modes") {
+                SettingsCard {
+                    Text(stringResource(R.string.per_app_vpn_mode_title), color = White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Column(modifier = Modifier.fillMaxWidth().selectableGroup()) {
+                        PerAppVpnModeRadioRow(
+                            label = stringResource(R.string.only_allowed_apps_mode_radio_button_label),
+                            info = stringResource(R.string.only_allowed_radio_button_label_additional_info),
+                            selected = mode == PerAppVpnMode.ONLY_ALLOWED,
+                            onSelect = {
+                                XLog.tag(TAG).i("Per-app VPN mode changed [mode=ONLY_ALLOWED]")
+                                viewModel.setPerAppVpnMode(PerAppVpnMode.ONLY_ALLOWED)
+                            },
+                        )
+                        HorizontalDivider(color = Hint.copy(alpha = 0.18f))
+                        PerAppVpnModeRadioRow(
+                            label = stringResource(R.string.disallowed_apps_radio_button_label),
+                            info = stringResource(R.string.disallowed_apps_radio_button_label_additional_info),
+                            selected = mode == PerAppVpnMode.EXCEPT_DISALLOWED,
+                            onSelect = {
+                                XLog.tag(TAG).i("Per-app VPN mode changed [mode=EXCEPT_DISALLOWED]")
+                                viewModel.setPerAppVpnMode(PerAppVpnMode.EXCEPT_DISALLOWED)
+                            },
+                        )
+                    }
+                }
+            }
+            item(key = "apps-header") {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(cardColor, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .background(Primary, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_search_24), null, Modifier.size(20.dp), tint = Hint)
+                        val searchLabel = stringResource(R.string.search_apps_hint)
+                        BasicTextField(
+                            value = searchQuery, onValueChange = { searchQuery = it }, singleLine = true,
+                            textStyle = TextStyle(color = White, fontSize = 14.sp),
+                            cursorBrush = SolidColor(Secondary),
+                            modifier = Modifier.weight(1f).padding(start = 10.dp).semantics { contentDescription = searchLabel },
+                            decorationBox = { inner ->
+                                Box {
+                                    if (searchQuery.isEmpty()) Text(searchLabel, color = Hint, fontSize = 14.sp)
+                                    inner()
+                                }
+                            },
+                        )
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(painterResource(R.drawable.ic_baseline_close_24), stringResource(R.string.per_app_clear_search), tint = Hint)
+                            }
                         }
                     }
+                    Row(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.show_system_apps_label), color = White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = showSystemApps,
+                            onCheckedChange = { showSystemApps = it; viewModel.setShowSystemApps(it) },
+                            colors = FoxNetSwitchColors(),
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.per_app_rules_hint), color = Hint, fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    )
+                    HorizontalDivider(color = Hint.copy(alpha = 0.18f))
                 }
             }
+            if (apps.isEmpty()) {
+                item(key = "loading-apps") {
+                    Box(modifier = Modifier.fillMaxWidth().background(cardColor).padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Secondary)
+                    }
+                }
+            } else if (displayApps.isEmpty()) {
+                item(key = "empty-apps") {
+                    Text(stringResource(R.string.per_app_no_search_results), color = Hint, fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth().background(cardColor).padding(16.dp))
+                }
+            } else {
+                items(displayApps, key = { "app:" + it.packageName }) { app ->
+                    AppRow(app, mode, onToggle = { onToggle(app) }, modifier = Modifier.background(cardColor))
+                }
+            }
+            item(key = "apps-footer") {
+                Box(Modifier.fillMaxWidth().height(12.dp)
+                    .background(cardColor, RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)))
+                Spacer(Modifier.height(12.dp))
+            }
         }
-
         BottomNavBar(
             isHomeScreen = false,
             isSettingsScreen = false,
@@ -308,54 +262,54 @@ fun PerAppVpnModeScreen(
             onDismiss = { showSplitTunnelDialog = false },
         )
     }
-
-    if (showShareDialog) {
-        ShareDialog(onDismiss = { showShareDialog = false })
-    }
-}
-
-private fun isActive(app: AppInfo, mode: PerAppVpnMode): Boolean = when {
-    app.isForcedExcluded -> true
-    mode == PerAppVpnMode.ONLY_ALLOWED -> app.isAllowed
-    mode == PerAppVpnMode.EXCEPT_DISALLOWED -> app.isDisallowed
-    else -> false
+    if (showShareDialog) ShareDialog(onDismiss = { showShareDialog = false })
 }
 
 @Composable
 private fun SettingsCard(content: @Composable () -> Unit) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
-            .legacyDrawableBackground(R.drawable.round_settings_back_white10_20)
-            .padding(10.dp),
-        content = { content() },
-    )
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+            .background(colorResource(R.color.better_background), RoundedCornerShape(20.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) { content() }
 }
 
 @Composable
 private fun PerAppVpnModeRadioRow(label: String, info: String, selected: Boolean, onSelect: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, onClick = onSelect)
-            .padding(top = 3.dp),
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = selected, onClick = onSelect)
-            Text(text = label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White)
+        RadioButton(selected = selected, onClick = null,
+            modifier = Modifier.padding(top = 2.dp),
+            colors = RadioButtonDefaults.colors(selectedColor = Secondary, unselectedColor = Hint))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(label, color = White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(info, color = Hint, fontSize = 13.sp)
         }
-        Text(
-            text = info,
-            color = Gray,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(start = 30.dp),
-        )
     }
 }
 
 @Composable
-private fun AppRow(app: AppInfo, mode: PerAppVpnMode, onToggle: () -> Unit) {
+private fun FoxNetSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Primary,
+    checkedTrackColor = Secondary,
+    checkedBorderColor = Secondary,
+    uncheckedThumbColor = Hint,
+    uncheckedTrackColor = Color(0xFF303B4A),
+    uncheckedBorderColor = Color(0xFF64748B),
+    disabledCheckedThumbColor = Color(0xFF71878B),
+    disabledCheckedTrackColor = Color(0xFF35464D),
+    disabledCheckedBorderColor = Color(0xFF52636D),
+    disabledUncheckedThumbColor = Color(0xFF64748B),
+    disabledUncheckedTrackColor = Color(0xFF242C39),
+    disabledUncheckedBorderColor = Color(0xFF475569),
+)
+
+@Composable
+private fun AppRow(app: AppInfo, mode: PerAppVpnMode, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val forcedExcluded = app.isForcedExcluded
     val checked = when {
         forcedExcluded -> mode == PerAppVpnMode.EXCEPT_DISALLOWED
@@ -363,39 +317,39 @@ private fun AppRow(app: AppInfo, mode: PerAppVpnMode, onToggle: () -> Unit) {
         mode == PerAppVpnMode.EXCEPT_DISALLOWED -> app.isDisallowed
         else -> false
     }
+    val subtitle = stringResource(when {
+        forcedExcluded -> R.string.per_app_forced_rule
+        mode == PerAppVpnMode.OFF -> R.string.per_app_rule_unavailable
+        (mode == PerAppVpnMode.ONLY_ALLOWED && checked) ||
+            (mode == PerAppVpnMode.EXCEPT_DISALLOWED && !checked) -> R.string.per_app_via_vpn
+        else -> R.string.per_app_without_vpn
+    })
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(8.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val icon = remember(app.packageName) { app.icon?.toBitmapCompat() }
+        val icon = remember(app.packageName, app.icon) { app.icon?.toBitmapCompat() }
         if (icon != null) {
-            Image(
-                bitmap = icon.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.size(32.dp),
-            )
+            Image(icon.asImageBitmap(), null, Modifier.size(32.dp))
         } else {
-            Spacer(modifier = Modifier.size(32.dp))
+            Spacer(Modifier.size(32.dp))
         }
-        Text(
-            text = app.label,
-            color = if (forcedExcluded) TealAccent else White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 10.dp),
-        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(app.label, color = White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (forcedExcluded) {
+                    Icon(painterResource(R.drawable.ic_per_app_rule_lock_16), null, Modifier.size(13.dp), tint = Hint)
+                }
+                Text(subtitle, color = Hint, fontSize = 12.sp)
+            }
+        }
         Switch(
             checked = checked,
             onCheckedChange = { onToggle() },
-            enabled = !forcedExcluded,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Primary,
-                uncheckedThumbColor = Primary,
-            ),
+            enabled = !forcedExcluded && mode != PerAppVpnMode.OFF,
+            colors = FoxNetSwitchColors(),
+            modifier = Modifier.semantics { contentDescription = app.label + ", " + subtitle },
         )
     }
 }

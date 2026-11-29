@@ -240,15 +240,15 @@
     <string name="sni_reality_radio_button_label_safari_26_4">Подмена домена (Safari 26.4)</string>
 
     <string name="sni_reality_radio_button_label_additional_info">Требуется реальный существующий домен (иначе возможны ошибки)</string>
-    <string name="per_app_vpn_mode_title">Настройки туннелирования для приложений</string>
+    <string name="per_app_vpn_mode_title">Туннелирование приложений</string>
     <string name="per_app_vpn_mode_info">Здесь вы можете настроить выборочный VPN: использовать VPN для всех приложений (по умолчанию) или разрешить/запретить доступ для конкретных программ.</string>
     <string name="per_app_vpn_settings_title">Настройки туннелирования</string>
     <string name="all_app_mode_radio_button_label">Все приложения разрешены</string>
     <string name="all_app_mode_radio_button_label_additional_info">Все приложения используют VPN</string>
-    <string name="only_allowed_apps_mode_radio_button_label">Только разрешенные приложения</string>
-    <string name="only_allowed_radio_button_label_additional_info">Только приложения из списка используют VPN</string>
-    <string name="disallowed_apps_radio_button_label">Все приложения используют VPN, кроме выбранных</string>
-    <string name="disallowed_apps_radio_button_label_additional_info">Все приложения используют VPN, кроме выбранных</string>
+    <string name="only_allowed_apps_mode_radio_button_label">Только выбранные</string>
+    <string name="only_allowed_radio_button_label_additional_info">Выбранные приложения используют VPN с учётом правил исключений.</string>
+    <string name="disallowed_apps_radio_button_label">Все, кроме выбранных</string>
+    <string name="disallowed_apps_radio_button_label_additional_info">Выбранные приложения работают в обход VPN.</string>
     <string name="per_app_vpn_no_apps_selected_title">Не выбрано ни одного приложения</string>
     <string name="per_app_vpn_no_apps_selected_message">Ни одно приложение не выбрано для туннелирования. VPN будет активен, но ни один трафик не пройдет через туннель.\n\nВыберите хотя бы одно приложение или смените режим.</string>
     <string name="save_anyway">Все равно сохранить</string>
@@ -357,4 +357,11 @@
     <string name="token_error_close">Закрыть</string>
     <string name="token_error_blocked">Чтобы обновить токен, сначала отключите VPN.</string>
     <string name="token_channel_unavailable">Не удалось открыть Telegram. Перейдите на t.me/FoxNetVPN вручную.</string>
+    <string name="per_app_via_vpn">Через VPN</string>
+    <string name="per_app_without_vpn">Без VPN</string>
+    <string name="per_app_forced_rule">Исключение по правилам</string>
+    <string name="per_app_rule_unavailable">Режим не выбран</string>
+    <string name="per_app_rules_hint">Приложения с замком управляются правилами исключений.</string>
+    <string name="per_app_clear_search">Очистить поиск</string>
+    <string name="per_app_no_search_results">Приложения не найдены</string>
 </resources>
