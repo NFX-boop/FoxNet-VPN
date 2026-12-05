@@ -1,109 +1,116 @@
 package com.foxnet.app.ui.common
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foxnet.app.R
 import com.foxnet.app.database.entity.ServerEntity
+import com.foxnet.app.ui.theme.Hint
+import com.foxnet.app.ui.theme.Secondary
 import com.foxnet.app.ui.theme.White
 import com.foxnet.app.utils.CountryFlags
 
-/**
- * Compose port of `ServerEntityAdapter`'s row (`home_list_recycler_server_item.xml`): a real
- * server gets a flag emoji, name, an optional censored icon, and (once pinged) a ping line below
- * (colored emoji + "Nms", "---  ---  ---" for unreachable) — two lines tall. The "Auto"
- * pseudo-server has no second line, so its logo and label are enlarged instead, making its single
- * line match a pinged real server's total two-line height rather than leaving dead space below.
- */
+/** Single-line name and premium badge. Only the name may be ellipsized. */
 @Composable
-fun ServerRow(server: ServerEntity, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 3.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (server.IsAuto()) {
-                // Same icon box (32x38dp) and text size as the regular rows — the original
-                // FPTN row item used the same layout for Auto and for real servers.
-                Box(modifier = Modifier.size(width = 32.dp, height = 38.dp), contentAlignment = Alignment.Center) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_globe_2_24),
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(White),
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
-                Text(
-                    text = server.name,
-                    color = White,
-                    fontSize = 16.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 5.dp),
-                )
-                return@Row
-            }
-            Box(modifier = Modifier.size(width = 32.dp, height = 38.dp), contentAlignment = Alignment.Center) {
-                val flag = CountryFlags.getCountryFlagByCountryCode(server.countryCode)
-                if (!flag.isNullOrEmpty()) {
-                    Text(text = flag, fontSize = 20.sp, textAlign = TextAlign.Center)
-                }
-            }
+internal fun ServerNameLabel(name: String, modifier: Modifier = Modifier) {
+    val display = ServerDisplayName.from(name)
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(
+            text = display.text, color = White, fontSize = 15.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (display.premium) {
             Text(
-                text = server.name,
-                color = White,
-                fontSize = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 5.dp),
+                text = stringResource(R.string.server_premium_badge),
+                color = White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                maxLines = 1, softWrap = false,
+                modifier = Modifier.background(Color(0xFF39424E), RoundedCornerShape(50))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
-            if (server.isCensured) {
-                Image(
-                    painter = painterResource(R.drawable.ic_logo),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(White),
-                    modifier = Modifier
-                        .padding(start = 4.dp, end = 20.dp)
-                        .size(40.dp),
-                )
-            }
-        }
-        val ping = if (server.IsAuto()) 0L else server.pingMs
-        if (ping != 0L) {
-            Row(modifier = Modifier.padding(start = 38.dp)) {
-                if (ping > 0) {
-                    Text(text = pingEmoji(ping), fontSize = 11.sp, modifier = Modifier.padding(end = 8.dp))
-                    Text(text = "${ping}ms", color = White, fontSize = 12.sp)
-                } else {
-                    Text(text = "---  ---  ---", color = White, fontSize = 12.sp)
-                }
-            }
         }
     }
 }
 
-private fun pingEmoji(ping: Long): String = when {
-    ping < 150 -> "🟢"
-    ping < 200 -> "🟡"
-    ping < 300 -> "🟠"
-    else -> "🔴"
+@Composable
+fun ServerRow(
+    server: ServerEntity,
+    modifier: Modifier = Modifier,
+    inMenu: Boolean = false,
+    selected: Boolean = false,
+) {
+    val auto = server.IsAuto()
+    Row(
+        modifier = modifier.fillMaxWidth()
+            .heightIn(min = if (inMenu) 48.dp else 44.dp)
+            .padding(start = if (inMenu) 0.dp else 16.dp, end = if (inMenu) 0.dp else 34.dp, top = 3.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            if (auto) {
+                Image(painterResource(R.drawable.ic_server_language_24), null,
+                    colorFilter = ColorFilter.tint(White), modifier = Modifier.size(24.dp))
+            } else {
+                val flag = CountryFlags.getCountryFlagByCountryCode(server.countryCode)
+                if (!flag.isNullOrEmpty()) Text(flag, fontSize = 20.sp, maxLines = 1, softWrap = false)
+            }
+        }
+        ServerNameLabel(server.name.orEmpty(), Modifier.weight(1f))
+        if (server.isCensured) {
+            Image(painterResource(R.drawable.ic_logo), null,
+                colorFilter = ColorFilter.tint(White), modifier = Modifier.size(20.dp))
+        }
+        if (inMenu && selected) {
+            val description = stringResource(R.string.server_selected)
+            Text("✓", color = Secondary, fontSize = 15.sp,
+                modifier = Modifier.semantics { contentDescription = description })
+        }
+        if (!auto) PingLabel(server.pingMs)
+    }
+}
+
+@Composable
+private fun PingLabel(ping: Long) {
+    val text = if (ping > 0) stringResource(R.string.server_latency_ms, ping) else "—"
+    val description = if (ping > 0) text else stringResource(R.string.server_latency_unknown)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier.semantics { contentDescription = description },
+    ) {
+        Box(Modifier.size(6.dp).background(pingColor(ping), CircleShape))
+        Text(text, color = Hint, fontSize = 12.sp, maxLines = 1, softWrap = false)
+    }
+}
+
+private fun pingColor(ping: Long): Color = when {
+    ping <= 0 -> Color(0xFF64748B)
+    ping < 150 -> Color(0xFF84B96B)
+    ping < 200 -> Color(0xFFD5C267)
+    ping < 300 -> Color(0xFFE4A657)
+    else -> Color(0xFFD87575)
 }

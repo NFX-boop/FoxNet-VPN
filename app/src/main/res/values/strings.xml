@@ -388,4 +388,27 @@
     <string name="per_app_no_apps">No apps to display</string>
     <string name="custom_dns_field_label">DNS IPv4 address</string>
     <string name="custom_dns_field_example">For example, 8.8.8.8</string>
+    <string name="server_premium_badge">Premium</string>
+    <string name="server_selected">Selected server</string>
+    <string name="server_latency_ms">%1$d ms</string>
+    <string name="server_latency_unknown">No latency result</string>
+    <string name="reminders_settings_title">Reminders and tips</string>
+    <string name="token_reminder_enable">Token update reminder</string>
+    <string name="token_reminder_settings_description">Remind when connecting if the token has not been updated for at least 14 days. Connection errors are always shown.</string>
+    <string name="privacy_title">Privacy and security</string>
+    <string name="privacy_detail_body">The following apps were detected in your current Android profile. FoxNet recommends keeping them separate from your VPN to reduce potential privacy risks.</string>
+    <string name="privacy_recommendation">Consider removing these apps or moving them to a separate Android profile. You can still connect.</string>
+    <string name="privacy_local_only">This check runs locally. Results are not sent to FoxNet.</string>
+    <string name="privacy_short_body">For your privacy, we recommend using the previously flagged apps in a separate Android profile.</string>
+    <string name="privacy_continue">Continue connecting</string>
+    <string name="privacy_continue_short">Connect</string>
+    <string name="privacy_cancel">Cancel</string>
+    <string name="privacy_app_max">MAX</string>
+    <string name="privacy_app_yandex">Yandex Browser</string>
+    <string name="privacy_app_yandex_beta">Yandex Browser Beta</string>
+    <string name="privacy_app_yandex_alpha">Yandex Browser Alpha</string>
+    <string name="privacy_app_yandex_lite">Yandex Browser Lite</string>
+    <string name="privacy_app_yandex_corp">Yandex Browser for organizations</string>
+    <string name="privacy_app_luna">Luna Browser</string>
+    <string name="privacy_app_sputnik">Sputnik Browser</string>
 </resources>

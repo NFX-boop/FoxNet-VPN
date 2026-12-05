@@ -308,6 +308,17 @@ public class SharedPrefUtils {
         XLog.tag(TAG).d("Saved " + Constants.DOMAIN_BLACKLIST_DOMAINS_PREF_KEY + " = " + domains);
     }
 
+    /* Optional UI reminder, not the actual token validity check. */
+    public static boolean getTokenReminderEnabled(Context context) {
+        SharedPreferences preferences = context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE);
+        return preferences.getBoolean("foxnet_token_reminder_enabled", true);
+    }
+
+    public static void saveTokenReminderEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE)
+                .edit().putBoolean("foxnet_token_reminder_enabled", enabled).apply();
+    }
+
     /* Token freshness reminder */
     public static long getTokenUpdatedDate(Context context) {
         SharedPreferences sharedPreferences = context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE);

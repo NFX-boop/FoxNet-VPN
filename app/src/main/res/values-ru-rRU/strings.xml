@@ -371,4 +371,27 @@
     <string name="per_app_no_apps">Нет приложений для отображения</string>
     <string name="custom_dns_field_label">IPv4-адрес DNS</string>
     <string name="custom_dns_field_example">Например, 8.8.8.8</string>
+    <string name="server_premium_badge">Premium</string>
+    <string name="server_selected">Выбранный сервер</string>
+    <string name="server_latency_ms">%1$d мс</string>
+    <string name="server_latency_unknown">Нет результата проверки</string>
+    <string name="reminders_settings_title">Напоминания и подсказки</string>
+    <string name="token_reminder_enable">Напоминание об обновлении токена</string>
+    <string name="token_reminder_settings_description">Напоминать при подключении, если токен не обновлялся 14 дней или дольше. Ошибки подключения отображаются независимо от этой настройки.</string>
+    <string name="privacy_title">Приватность и безопасность</string>
+    <string name="privacy_detail_body">В текущем профиле Android обнаружены следующие приложения. FoxNet рекомендует использовать их отдельно от VPN, чтобы снизить возможные риски для приватности.</string>
+    <string name="privacy_recommendation">Рекомендуем удалить эти приложения или перенести их в отдельный профиль Android. Вы можете продолжить подключение.</string>
+    <string name="privacy_local_only">Проверка выполняется локально. Её результаты не передаются FoxNet.</string>
+    <string name="privacy_short_body">Для вашей приватности рекомендуем использовать обнаруженные приложения в отдельном профиле Android.</string>
+    <string name="privacy_continue">Продолжить подключение</string>
+    <string name="privacy_continue_short">Подключить</string>
+    <string name="privacy_cancel">Отмена</string>
+    <string name="privacy_app_max">MAX</string>
+    <string name="privacy_app_yandex">Яндекс Браузер</string>
+    <string name="privacy_app_yandex_beta">Яндекс Браузер Beta</string>
+    <string name="privacy_app_yandex_alpha">Яндекс Браузер Alpha</string>
+    <string name="privacy_app_yandex_lite">Яндекс Браузер Лайт</string>
+    <string name="privacy_app_yandex_corp">Яндекс Браузер для организаций</string>
+    <string name="privacy_app_luna">Браузер Луна</string>
+    <string name="privacy_app_sputnik">Браузер Спутник</string>
 </resources>

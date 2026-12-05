@@ -80,6 +80,7 @@ import com.foxnet.app.services.vpn.FptnService
 import com.foxnet.app.services.vpn.FptnServiceState
 import com.foxnet.app.ui.common.BottomNavBar
 import com.foxnet.app.ui.common.ServerDropdown
+import com.foxnet.app.ui.common.ServerNameLabel
 import com.foxnet.app.ui.common.ShareDialog
 import com.foxnet.app.ui.common.findActivity
 import com.foxnet.app.ui.common.legacyDrawableBackground
@@ -176,6 +177,7 @@ fun HomeScreen(
     var showConnectFailedHelpDialog by remember { mutableStateOf(false) }
     var connectFailedTokenStale by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
+    var privacyPrompt by remember { mutableStateOf<AppPrivacyChecker.Prompt?>(null) }
 
     val needsBackgroundSetup = !notificationsGranted || !batteryGranted
     val showPermissionWarning = connectionState == ConnectionState.CONNECTED && needsBackgroundSetup
@@ -221,29 +223,46 @@ fun HomeScreen(
             return
         }
         val tokenAge = System.currentTimeMillis() - SharedPrefUtils.getTokenUpdatedDate(context)
-        if (tokenAge >= TOKEN_MAX_AGE_MS) {
+        if (SharedPrefUtils.getTokenReminderEnabled(context) && tokenAge >= TOKEN_MAX_AGE_MS) {
             showTokenReminderDialog = true
             return
         }
         connectVpn()
     }
 
+    fun continueManualConnect() {
+        // The quick-settings tile may have started the VPN while a dialog was open.
+        if (connectionState != ConnectionState.DISCONNECTED ||
+            FptnTileService.getServiceStateMutableLiveData().value?.isActiveState == true) return
+        if (SniCheckerService.getStaticState() == SniCheckerServiceState.ACTIVE) {
+            Toast.makeText(context, R.string.cannot_connect_sni_check_active, Toast.LENGTH_SHORT).show()
+            onNavigateBypassMethods()
+            return
+        }
+        if (needsBackgroundSetup) {
+            connectAfterBackgroundSetup = true
+            visitedPin = false
+            showBackgroundSetupDialog = true
+            return
+        }
+        proceedToVpnConnect()
+    }
+
     fun onToggleConnectClick() {
         Log.i(FOXNET_DIAG_TAG, "CONNECT_BUTTON_TAP state=$connectionState")
         if (connectionState == ConnectionState.DISCONNECTED) {
             dismissedTokenError = null
+            if (privacyPrompt != null) return
             if (SniCheckerService.getStaticState() == SniCheckerServiceState.ACTIVE) {
-                Toast.makeText(context, R.string.cannot_connect_sni_check_active, Toast.LENGTH_SHORT).show()
-                onNavigateBypassMethods()
+                continueManualConnect()
                 return
             }
-            if (needsBackgroundSetup) {
-                connectAfterBackgroundSetup = true
-                visitedPin = false
-                showBackgroundSetupDialog = true
+            val prompt = AppPrivacyChecker.check(context)
+            if (prompt != null) {
+                privacyPrompt = prompt
                 return
             }
-            proceedToVpnConnect()
+            continueManualConnect()
         } else if (connectionState.isActiveState) {
             FptnService.startToDisconnect(context)
         }
@@ -319,6 +338,11 @@ fun HomeScreen(
     }
 
     LaunchedEffect(connectionState, isResumed) {
+        // Do not continue a stale manual request after leaving the foreground or starting
+        // VPN from Android's tile. A timer can only enable a button; it cannot start VPN.
+        if (connectionState != ConnectionState.DISCONNECTED || !isResumed) {
+            privacyPrompt = null
+        }
         if (connectionState == ConnectionState.DISCONNECTED && isResumed) {
             viewModel.startCheckingPing()
         } else {
@@ -532,7 +556,20 @@ fun HomeScreen(
                                 color = White,
                                 modifier = Modifier.padding(end = 5.dp)
                             )
-                            Text(text = connectedServerInfo.orEmpty(), color = White, maxLines = 2)
+                            val info = connectedServerInfo.orEmpty()
+                            // Use the actually connected node (Auto can choose a different server).
+                            // Match the exact existing service display string, including its flag.
+                            val actualServer = serverEntities.firstOrNull { !it.IsAuto() && it.getServerInfo() == info }
+                            if (actualServer != null) {
+                                val flag = com.foxnet.app.utils.CountryFlags.getCountryFlagByCountryCode(actualServer.countryCode)
+                                ServerNameLabel(actualServer.name.orEmpty(),
+                                    Modifier.weight(1f, fill = false))
+                                if (!flag.isNullOrEmpty()) {
+                                    Text(flag, color = White, modifier = Modifier.padding(start = 5.dp))
+                                }
+                            } else {
+                                Text(text = info, color = White, maxLines = 2)
+                            }
                         }
                     } else {
                         ServerDropdown(
@@ -581,7 +618,8 @@ fun HomeScreen(
         (connectionState == ConnectionState.DISCONNECTED || connectionState == ConnectionState.BLOCKED) &&
         dismissedTokenError != tokenError.name &&
         !showShareDialog && !showTokenReminderDialog && !showVpnSwitchDialog &&
-        !showVpnSetupErrorDialog && !showBackgroundSetupDialog && !showConnectFailedHelpDialog
+        !showVpnSetupErrorDialog && !showBackgroundSetupDialog && !showConnectFailedHelpDialog &&
+        privacyPrompt == null
     ) {
         TokenErrorSheet(
             emptyServers = tokenError == ErrorCode.SERVER_LIST_NULL_OR_EMPTY,
@@ -599,6 +637,27 @@ fun HomeScreen(
             },
             onDismiss = { dismissedTokenError = tokenError.name },
         )
+    }
+
+    privacyPrompt?.let { prompt ->
+        if (connectionState == ConnectionState.DISCONNECTED && isResumed &&
+            !showShareDialog && !showTokenReminderDialog && !showVpnSwitchDialog &&
+            !showVpnSetupErrorDialog && !showBackgroundSetupDialog && !showConnectFailedHelpDialog
+        ) {
+            PrivacyWarningDialog(
+                prompt = prompt,
+                onContinue = {
+                    privacyPrompt = null
+                    if (connectionState == ConnectionState.DISCONNECTED && isResumed &&
+                        FptnTileService.getServiceStateMutableLiveData().value?.isActiveState != true
+                    ) {
+                        AppPrivacyChecker.accept(context)
+                        continueManualConnect()
+                    }
+                },
+                onDismiss = { privacyPrompt = null },
+            )
+        }
     }
 
     if (showShareDialog) {

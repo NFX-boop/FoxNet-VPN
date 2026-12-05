@@ -102,6 +102,7 @@ fun ExperimentalSettingsScreen(
     var delayBetweenProgress by remember { mutableFloatStateOf((SharedPrefUtils.getDelayBetweenReconnect(context) - 1).toFloat()) }
     var resetServerAfterDisconnect by remember { mutableStateOf(SharedPrefUtils.getResetSelectedServerEnabled(context)) }
     var resetServerAfterDisconnectOnException by remember { mutableStateOf(SharedPrefUtils.getResetSelectedServerOnExceptionEnabled(context)) }
+    var tokenReminderEnabled by remember { mutableStateOf(SharedPrefUtils.getTokenReminderEnabled(context)) }
     var connectFailedHelpEnabled by remember { mutableStateOf(SharedPrefUtils.getConnectFailedHelpEnabled(context)) }
     var autoFallbackEnabled by remember { mutableStateOf(SharedPrefUtils.getAutoFallbackEnabled(context)) }
     var fallbackThresholdProgress by remember { mutableFloatStateOf(initialFallbackThresholdProgress(context)) }
@@ -123,6 +124,7 @@ fun ExperimentalSettingsScreen(
         delayBetweenProgress = 0f
         resetServerAfterDisconnect = true
         resetServerAfterDisconnectOnException = false
+        tokenReminderEnabled = true
         connectFailedHelpEnabled = true
         autoFallbackEnabled = true
         fallbackThresholdProgress = 3f
@@ -142,6 +144,7 @@ fun ExperimentalSettingsScreen(
         SharedPrefUtils.saveDelayBetweenReconnect(context, 1)
         SharedPrefUtils.saveResetSelectedServerEnabled(context, true)
         SharedPrefUtils.saveResetSelectedServerOnExceptionEnabled(context, false)
+        SharedPrefUtils.saveTokenReminderEnabled(context, true)
         SharedPrefUtils.saveConnectFailedHelpEnabled(context, true)
         SharedPrefUtils.saveAutoFallbackEnabled(context, true)
         SharedPrefUtils.saveAutoFallbackThreshold(context, FALLBACK_THRESHOLD_VALUES[3])
@@ -381,7 +384,16 @@ fun ExperimentalSettingsScreen(
             }
 
             ExperimentalCard {
-                CardTitle(stringResource(R.string.connect_failed_help_settings_title))
+                CardTitle(stringResource(R.string.reminders_settings_title))
+                SwitchRow(
+                    text = stringResource(R.string.token_reminder_enable),
+                    checked = tokenReminderEnabled,
+                    onCheckedChange = {
+                        tokenReminderEnabled = it
+                        SharedPrefUtils.saveTokenReminderEnabled(context, it)
+                    },
+                )
+                CardDescription(stringResource(R.string.token_reminder_settings_description))
                 CardDescription(stringResource(R.string.connect_failed_help_settings_description))
                 SwitchRow(
                     text = stringResource(R.string.connect_failed_help_enable),

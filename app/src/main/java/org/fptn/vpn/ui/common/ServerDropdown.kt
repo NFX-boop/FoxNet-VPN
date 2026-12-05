@@ -2,12 +2,15 @@ package com.foxnet.app.ui.common
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,7 +63,7 @@ fun ServerDropdown(
                 )
                 .clickable(enabled = enabled) { expanded = true },
         ) {
-            ServerRow(server = selected)
+            ServerRow(server = servers.firstOrNull { it.id == selected.id } ?: selected)
         }
         DropdownMenu(
             expanded = expanded,
@@ -71,9 +74,16 @@ fun ServerDropdown(
             shape = RoundedCornerShape(20.dp),
             containerColor = Color(0xFF242C39),
         ) {
-            servers.forEach { server ->
+            servers.forEachIndexed { index, server ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        color = Color(0xFF354052),
+                    )
+                }
                 DropdownMenuItem(
-                    text = { ServerRow(server = server) },
+                    text = { ServerRow(server = server, inMenu = true, selected = server.id == selected.id) },
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     onClick = {
                         onSelect(server)
                         expanded = false

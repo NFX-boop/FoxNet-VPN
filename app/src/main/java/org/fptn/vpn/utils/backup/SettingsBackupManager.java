@@ -81,6 +81,8 @@ public final class SettingsBackupManager {
         Integer autoFallbackThreshold;
         Boolean showSpeedInNotification;
         Boolean showTrafficChart;
+        Boolean tokenReminderEnabled;
+        Boolean connectFailedHelpEnabled;
         Boolean killSwitchEnabled;
     }
 
@@ -118,6 +120,8 @@ public final class SettingsBackupManager {
         settings.autoFallbackThreshold = SharedPrefUtils.getAutoFallbackThreshold(context);
         settings.showSpeedInNotification = SharedPrefUtils.getShowSpeedInNotification(context);
         settings.showTrafficChart = SharedPrefUtils.getShowTrafficChart(context);
+        settings.tokenReminderEnabled = SharedPrefUtils.getTokenReminderEnabled(context);
+        settings.connectFailedHelpEnabled = SharedPrefUtils.getConnectFailedHelpEnabled(context);
         settings.killSwitchEnabled = SharedPrefUtils.getKillSwitchEnabled(context);
         backup.settings = settings;
 
@@ -210,6 +214,12 @@ public final class SettingsBackupManager {
         }
         if (settings.showSpeedInNotification != null) {
             SharedPrefUtils.saveShowSpeedInNotification(context, settings.showSpeedInNotification);
+        }
+        if (settings.tokenReminderEnabled != null) {
+            SharedPrefUtils.saveTokenReminderEnabled(context, settings.tokenReminderEnabled);
+        }
+        if (settings.connectFailedHelpEnabled != null) {
+            SharedPrefUtils.saveConnectFailedHelpEnabled(context, settings.connectFailedHelpEnabled);
         }
         if (settings.showTrafficChart != null) {
             SharedPrefUtils.saveShowTrafficChart(context, settings.showTrafficChart);
