@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -393,8 +394,11 @@ fun ExperimentalSettingsScreen(
                         SharedPrefUtils.saveTokenReminderEnabled(context, it)
                     },
                 )
-                CardDescription(stringResource(R.string.token_reminder_settings_description))
-                CardDescription(stringResource(R.string.connect_failed_help_settings_description))
+                ReminderDescription(stringResource(R.string.token_reminder_settings_description))
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = White.copy(alpha = 0.12f),
+                )
                 SwitchRow(
                     text = stringResource(R.string.connect_failed_help_enable),
                     checked = connectFailedHelpEnabled,
@@ -403,6 +407,7 @@ fun ExperimentalSettingsScreen(
                         SharedPrefUtils.saveConnectFailedHelpEnabled(context, it)
                     },
                 )
+                ReminderDescription(stringResource(R.string.connect_failed_help_settings_description))
             }
 
             ExperimentalCard {
@@ -612,6 +617,15 @@ private fun CardTitle(text: String) {
 @Composable
 private fun CardDescription(text: String) {
     Text(text = text, color = White.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+}
+
+@Composable
+private fun ReminderDescription(text: String) {
+    Text(
+        text = text, color = White.copy(alpha = 0.7f),
+        fontSize = 12.sp, lineHeight = 17.sp,
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
+    )
 }
 
 @Composable

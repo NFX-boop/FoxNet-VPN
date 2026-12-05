@@ -212,8 +212,8 @@
     <string name="traffic_notification_enable">Connection traffic in status bar</string>
 
     <string name="connect_failed_help_settings_title">Failed connection hints:</string>
-    <string name="connect_failed_help_settings_description">If a connection from scratch fails twice in a row, a dialog offers to change the bypass blocking method or get a new token.</string>
-    <string name="connect_failed_help_enable">Show hints after failed connections</string>
+    <string name="connect_failed_help_settings_description">After two consecutive failed initial connections, suggest changing the blocking bypass method or getting a new token.</string>
+    <string name="connect_failed_help_enable">Connection error tips</string>
 
     <string name="home_screen_settings_title">Home screen:</string>
     <string name="show_traffic_chart_label">Show speed chart</string>
@@ -394,7 +394,7 @@
     <string name="server_latency_unknown">No latency result</string>
     <string name="reminders_settings_title">Reminders and tips</string>
     <string name="token_reminder_enable">Token update reminder</string>
-    <string name="token_reminder_settings_description">Remind when connecting if the token has not been updated for at least 14 days. Connection errors are always shown.</string>
+    <string name="token_reminder_settings_description">Remind when connecting if the token is at least 14 days old. Does not affect connection errors.</string>
     <string name="privacy_title">Privacy and security</string>
     <string name="privacy_detail_body">The following apps were detected in your current Android profile. FoxNet recommends keeping them separate from your VPN to reduce potential privacy risks.</string>
     <string name="privacy_recommendation">Consider removing these apps or moving them to a separate Android profile. You can still connect.</string>

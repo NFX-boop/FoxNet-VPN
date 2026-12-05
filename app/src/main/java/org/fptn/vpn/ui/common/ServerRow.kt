@@ -2,6 +2,7 @@ package com.foxnet.app.ui.common
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -46,10 +47,13 @@ internal fun ServerNameLabel(name: String, modifier: Modifier = Modifier) {
         if (display.premium) {
             Text(
                 text = stringResource(R.string.server_premium_badge),
-                color = White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                color = Color(0xFFB9C9D8), fontSize = 10.sp, lineHeight = 13.sp,
+                fontWeight = FontWeight.Normal,
                 maxLines = 1, softWrap = false,
-                modifier = Modifier.background(Color(0xFF39424E), RoundedCornerShape(50))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier
+                    .background(Color(0xFF2B3541), RoundedCornerShape(50))
+                    .border(0.5.dp, Color(0xFF566473), RoundedCornerShape(50))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
             )
         }
     }

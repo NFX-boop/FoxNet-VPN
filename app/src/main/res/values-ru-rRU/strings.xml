@@ -195,8 +195,8 @@
     <string name="traffic_notification_enable">Трафик подключения в статус-баре</string>
 
     <string name="connect_failed_help_settings_title">Подсказки при неудачном подключении:</string>
-    <string name="connect_failed_help_settings_description">Если подключение с нуля не удалось два раза подряд, появится окно с предложением сменить метод обхода блокировок или получить новый токен.</string>
-    <string name="connect_failed_help_enable">Показывать подсказки после неудачных подключений</string>
+    <string name="connect_failed_help_settings_description">Предлагать сменить метод обхода блокировок или получить новый токен после двух подряд неудачных первоначальных подключений.</string>
+    <string name="connect_failed_help_enable">Подсказки при ошибках подключения</string>
 
     <string name="home_screen_settings_title">Главный экран:</string>
     <string name="show_traffic_chart_label">Показывать график скорости</string>
@@ -377,7 +377,7 @@
     <string name="server_latency_unknown">Нет результата проверки</string>
     <string name="reminders_settings_title">Напоминания и подсказки</string>
     <string name="token_reminder_enable">Напоминание об обновлении токена</string>
-    <string name="token_reminder_settings_description">Напоминать при подключении, если токен не обновлялся 14 дней или дольше. Ошибки подключения отображаются независимо от этой настройки.</string>
+    <string name="token_reminder_settings_description">Напоминать при подключении, если токен не обновлялся 14 дней или дольше. Не влияет на отображение ошибок подключения.</string>
     <string name="privacy_title">Приватность и безопасность</string>
     <string name="privacy_detail_body">В текущем профиле Android обнаружены следующие приложения. FoxNet рекомендует использовать их отдельно от VPN, чтобы снизить возможные риски для приватности.</string>
     <string name="privacy_recommendation">Рекомендуем удалить эти приложения или перенести их в отдельный профиль Android. Вы можете продолжить подключение.</string>
