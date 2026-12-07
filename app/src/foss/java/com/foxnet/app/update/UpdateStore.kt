@@ -23,9 +23,11 @@ internal sealed interface UpdateState {
     data object CheckFailed : UpdateState
     data class Available(val candidate: UpdateCandidate) : UpdateState
     data class Downloading(val candidate: UpdateCandidate, val percent: Int) : UpdateState
-    data class Ready(val candidate: UpdateCandidate, val file: File, val installing: Boolean = false) : UpdateState
-    data class Failed(val candidate: UpdateCandidate) : UpdateState
+    data class Ready(val candidate: UpdateCandidate, val file: File, val installing: Boolean = false, val launchFailed: Boolean = false) : UpdateState
+    data class Failed(val candidate: UpdateCandidate, val reason: UpdateFailure = UpdateFailure.DOWNLOAD) : UpdateState
 }
+
+internal enum class UpdateFailure { DOWNLOAD, VERIFICATION }
 
 /** Process-scoped UI state, not a background service. Only explicit user actions download/install. */
 internal object UpdateStore {
@@ -36,12 +38,32 @@ internal object UpdateStore {
     val state = mutable.asStateFlow()
     private var work: Job? = null
     private fun prefs(context: Context) = context.getSharedPreferences("foxnet_updates", Context.MODE_PRIVATE)
+    private const val SKIPPED = "skipped_update_version_code"
+    private val skipped = MutableStateFlow(0L)
+    val skippedVersion = skipped.asStateFlow()
+
+    fun loadSkipped(context: Context) {
+        skipped.value = prefs(context).getLong(SKIPPED, 0L)
+    }
+
+    fun setSkipped(context: Context, candidate: UpdateCandidate, hide: Boolean) {
+        val available = when (val current = mutable.value) {
+            is UpdateState.Available -> current.candidate
+            is UpdateState.Failed -> current.candidate
+            else -> null
+        }
+        if (available != candidate) return
+        val value = if (hide) candidate.code else 0L
+        prefs(context).edit().putLong(SKIPPED, value).apply()
+        skipped.value = value
+    }
 
     fun autoEnabled(context: Context): Boolean = prefs(context).getBoolean("auto", true)
     fun setAutoEnabled(context: Context, enabled: Boolean) { prefs(context).edit().putBoolean("auto", enabled).apply() }
 
     // All entry points are called on main; a single in-flight operation is permitted.
     fun check(context: Context, manual: Boolean = false) {
+        loadSkipped(context)
         if (work?.isActive == true || mutable.value is UpdateState.Ready || mutable.value is UpdateState.Downloading) return
         if (!manual && (BuildConfig.DEBUG || !autoEnabled(context))) return
         val app = context.applicationContext
@@ -90,6 +112,7 @@ internal object UpdateStore {
         val app = context.applicationContext
         mutable.value = UpdateState.Downloading(candidate, 0)
         work = scope.launch {
+            var failure = UpdateFailure.DOWNLOAD
             try {
                 val file = withContext(Dispatchers.IO) {
                     val dir = File(app.cacheDir, "updates")
@@ -104,8 +127,10 @@ internal object UpdateStore {
                         UpdateTransport.download(candidate, part) { percent ->
                             mutable.value = UpdateState.Downloading(candidate, percent)
                         }
+                        failure = UpdateFailure.VERIFICATION
                         ApkVerifier.verify(app, part, candidate)
                         currentCoroutineContext().ensureActive()
+                        failure = UpdateFailure.DOWNLOAD
                         if (!part.renameTo(target)) throw IOException("Cannot move verified APK")
                         complete = true
                         target
@@ -118,7 +143,7 @@ internal object UpdateStore {
             } catch (e: CancellationException) {
                 mutable.value = UpdateState.Available(candidate)
                 throw e
-            } catch (_: Exception) { mutable.value = UpdateState.Failed(candidate) }
+            } catch (_: Exception) { mutable.value = UpdateState.Failed(candidate, failure) }
         }
     }
 
@@ -130,16 +155,22 @@ internal object UpdateStore {
         val ready = mutable.value as? UpdateState.Ready ?: return
         if (work?.isActive == true || ready.installing || !ApkInstall.vpnIdle()) return
         val app = context.applicationContext
-        mutable.value = ready.copy(installing = true)
+        mutable.value = ready.copy(installing = true, launchFailed = false)
         work = scope.launch {
+            var verified = false
             try {
                 withContext(Dispatchers.IO) { ApkVerifier.verify(app, ready.file, ready.candidate) }
+                verified = true
                 if (ApkInstall.vpnIdle()) ApkInstall.launch(app, ready.file)
-                mutable.value = ready
+                mutable.value = ready.copy(launchFailed = false)
             } catch (e: CancellationException) { mutable.value = ready; throw e }
             catch (_: Exception) {
-                // A failed permission/activity launch must not remove user data or alter VPN.
-                mutable.value = if (ready.file.isFile) ready else UpdateState.Failed(ready.candidate)
+                if (verified) {
+                    mutable.value = ready.copy(launchFailed = true)
+                } else {
+                    withContext(Dispatchers.IO) { ready.file.delete() }
+                    mutable.value = UpdateState.Failed(ready.candidate, UpdateFailure.VERIFICATION)
+                }
             }
         }
     }
