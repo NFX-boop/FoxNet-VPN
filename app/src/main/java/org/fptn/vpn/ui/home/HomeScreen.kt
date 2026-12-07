@@ -71,6 +71,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.foxnet.app.R
+import com.foxnet.app.update.HomeUpdateBanner
 import com.foxnet.app.database.entity.ServerEntity
 import com.foxnet.app.enums.ConnectionState
 import com.foxnet.app.services.snichecker.SniCheckerService
@@ -502,6 +503,7 @@ fun HomeScreen(
                 // height is subtracted from the spacer below instead, so the button still lands
                 // at the same bias-determined position either way.
                 var timerHeight by remember { mutableStateOf(0.dp) }
+                var updateBannerHeight by remember { mutableStateOf(0.dp) }
                 val spacerHeight = ((availableHeight - buttonSize) * verticalBias - timerHeight)
                     .coerceAtLeast(0.dp)
 
@@ -509,6 +511,7 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(bottom = updateBannerHeight)
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Spacer(modifier = Modifier.height(spacerHeight))
@@ -598,6 +601,12 @@ fun HomeScreen(
                         )
                     }
                 }
+                HomeUpdateBanner(
+                    resumed = isResumed,
+                    connectionIdle = connectionState == ConnectionState.DISCONNECTED,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .onSizeChanged { size -> updateBannerHeight = with(density) { size.height.toDp() } },
+                )
             }
 
             BottomNavBar(

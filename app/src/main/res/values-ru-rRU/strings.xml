@@ -394,4 +394,23 @@
     <string name="privacy_app_yandex_corp">Яндекс Браузер для организаций</string>
     <string name="privacy_app_luna">Браузер Луна</string>
     <string name="privacy_app_sputnik">Браузер Спутник</string>
+    <string name="updater_title">Обновления</string>
+    <string name="updater_installed">Установленная версия: %1$s</string>
+    <string name="updater_auto">Проверять автоматически</string>
+    <string name="updater_check">Проверить обновления</string>
+    <string name="updater_checking">Проверяем обновления…</string>
+    <string name="updater_current">Новая готовая версия не найдена.</string>
+    <string name="updater_check_failed">Не удалось проверить обновления. Повторите позже.</string>
+    <string name="updater_available">Доступно обновление %1$s</string>
+    <string name="updater_download">Скачать</string>
+    <string name="updater_progress">Загрузка %1$d%%</string>
+    <string name="updater_cancel">Отмена</string>
+    <string name="updater_ready">Обновление готово</string>
+    <string name="updater_install">Установить</string>
+    <string name="updater_disconnect">Отключите FoxNet перед установкой.</string>
+    <string name="updater_permission">Android может запросить разрешение на установку из FoxNet. Вернитесь и снова нажмите «Установить».</string>
+    <string name="updater_download_failed">Ошибка загрузки или проверки APK.</string>
+    <string name="updater_retry">Повторить</string>
+    <string name="updater_debug_hint">Только debug: стабильный APK GitHub должен быть отклонён из-за другого ID. Для проверки установки выберите более новый APK с той же тестовой подписью.</string>
+    <string name="updater_debug_pick">Выбрать тестовый APK</string>
 </resources>

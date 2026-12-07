@@ -1,0 +1,146 @@
+package com.foxnet.app.update
+
+import android.content.Context
+import com.foxnet.app.BuildConfig
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object Current : UpdateState
+    data object CheckFailed : UpdateState
+    data class Available(val candidate: UpdateCandidate) : UpdateState
+    data class Downloading(val candidate: UpdateCandidate, val percent: Int) : UpdateState
+    data class Ready(val candidate: UpdateCandidate, val file: File, val installing: Boolean = false) : UpdateState
+    data class Failed(val candidate: UpdateCandidate) : UpdateState
+}
+
+/** Process-scoped UI state, not a background service. Only explicit user actions download/install. */
+internal object UpdateStore {
+    private const val CHECK_INTERVAL = 12L * 60 * 60 * 1000
+    private const val MANUAL_INTERVAL = 60000L
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mutable = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val state = mutable.asStateFlow()
+    private var work: Job? = null
+    private fun prefs(context: Context) = context.getSharedPreferences("foxnet_updates", Context.MODE_PRIVATE)
+
+    fun autoEnabled(context: Context): Boolean = prefs(context).getBoolean("auto", true)
+    fun setAutoEnabled(context: Context, enabled: Boolean) { prefs(context).edit().putBoolean("auto", enabled).apply() }
+
+    // All entry points are called on main; a single in-flight operation is permitted.
+    fun check(context: Context, manual: Boolean = false) {
+        if (work?.isActive == true || mutable.value is UpdateState.Ready || mutable.value is UpdateState.Downloading) return
+        if (!manual && (BuildConfig.DEBUG || !autoEnabled(context))) return
+        val app = context.applicationContext
+        val preferences = prefs(app)
+        val abi = ApkVerifier.abi() ?: return
+        val now = System.currentTimeMillis()
+        val previous = preferences.getLong("last_attempt", 0)
+        val retry = preferences.getLong("retry_until", 0)
+        if (now < retry && retry - now <= 86400000L) {
+            if (manual) mutable.value = UpdateState.CheckFailed
+            return
+        }
+        val age = now - previous
+        if (!manual && age in 0 until CHECK_INTERVAL) {
+            if (mutable.value == UpdateState.Idle) {
+                val cached = preferences.getString("catalog", null)
+                val candidate = runCatching { cached?.let { ReleaseCatalog.select(it, abi, BuildConfig.VERSION_CODE.toLong()) } }.getOrNull()
+                if (candidate != null) mutable.value = UpdateState.Available(candidate)
+            }
+            return
+        }
+        if (manual && age in 0 until MANUAL_INTERVAL && mutable.value != UpdateState.Idle) return
+        mutable.value = UpdateState.Checking
+        preferences.edit().putLong("last_attempt", now).apply()
+        work = scope.launch {
+            try {
+                val (json, candidate) = withContext(Dispatchers.IO) {
+                    val raw = UpdateTransport.latest()
+                    raw to ReleaseCatalog.select(raw, abi, BuildConfig.VERSION_CODE.toLong())
+                }
+                preferences.edit().putString("catalog", json).remove("retry_until").apply()
+                mutable.value = candidate?.let { UpdateState.Available(it) } ?: UpdateState.Current
+            } catch (e: CancellationException) { throw e }
+            catch (e: UpdateRateLimit) {
+                preferences.edit().putLong("retry_until", System.currentTimeMillis() + e.retryMs).apply()
+                mutable.value = UpdateState.CheckFailed
+            } catch (_: Exception) { mutable.value = UpdateState.CheckFailed }
+        }
+    }
+
+    fun download(context: Context, candidate: UpdateCandidate) {
+        if (work?.isActive == true) return
+        val previous = mutable.value
+        if ((previous as? UpdateState.Available)?.candidate != candidate &&
+            (previous as? UpdateState.Failed)?.candidate != candidate) return
+        val app = context.applicationContext
+        mutable.value = UpdateState.Downloading(candidate, 0)
+        work = scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val dir = File(app.cacheDir, "updates")
+                    if (!dir.exists() && !dir.mkdirs()) throw IOException("Cannot create update cache")
+                    // Only files in our dedicated cache directory are removed.
+                    dir.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
+                    if (dir.usableSpace < candidate.bytes + 16L * 1024 * 1024) throw IOException("No space")
+                    val part = File(dir, "download.partial.apk")
+                    val target = File(dir, candidate.name)
+                    var complete = false
+                    try {
+                        UpdateTransport.download(candidate, part) { percent ->
+                            mutable.value = UpdateState.Downloading(candidate, percent)
+                        }
+                        ApkVerifier.verify(app, part, candidate)
+                        currentCoroutineContext().ensureActive()
+                        if (!part.renameTo(target)) throw IOException("Cannot move verified APK")
+                        complete = true
+                        target
+                    } finally {
+                        part.delete()
+                        if (!complete) target.delete()
+                    }
+                }
+                mutable.value = UpdateState.Ready(candidate, file)
+            } catch (e: CancellationException) {
+                mutable.value = UpdateState.Available(candidate)
+                throw e
+            } catch (_: Exception) { mutable.value = UpdateState.Failed(candidate) }
+        }
+    }
+
+    fun cancel() {
+        if (mutable.value is UpdateState.Downloading) work?.cancel()
+    }
+
+    fun install(context: Context) {
+        val ready = mutable.value as? UpdateState.Ready ?: return
+        if (work?.isActive == true || ready.installing || !ApkInstall.vpnIdle()) return
+        val app = context.applicationContext
+        mutable.value = ready.copy(installing = true)
+        work = scope.launch {
+            try {
+                withContext(Dispatchers.IO) { ApkVerifier.verify(app, ready.file, ready.candidate) }
+                if (ApkInstall.vpnIdle()) ApkInstall.launch(app, ready.file)
+                mutable.value = ready
+            } catch (e: CancellationException) { mutable.value = ready; throw e }
+            catch (_: Exception) {
+                // A failed permission/activity launch must not remove user data or alter VPN.
+                mutable.value = if (ready.file.isFile) ready else UpdateState.Failed(ready.candidate)
+            }
+        }
+    }
+}

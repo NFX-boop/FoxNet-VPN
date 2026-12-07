@@ -411,4 +411,23 @@
     <string name="privacy_app_yandex_corp">Yandex Browser for organizations</string>
     <string name="privacy_app_luna">Luna Browser</string>
     <string name="privacy_app_sputnik">Sputnik Browser</string>
+    <string name="updater_title">Updates</string>
+    <string name="updater_installed">Installed version: %1$s</string>
+    <string name="updater_auto">Check automatically</string>
+    <string name="updater_check">Check for updates</string>
+    <string name="updater_checking">Checking for updates…</string>
+    <string name="updater_current">No newer complete release found.</string>
+    <string name="updater_check_failed">Could not check for updates. Try again later.</string>
+    <string name="updater_available">Update %1$s available</string>
+    <string name="updater_download">Download</string>
+    <string name="updater_progress">Downloading %1$d%%</string>
+    <string name="updater_cancel">Cancel</string>
+    <string name="updater_ready">Update ready</string>
+    <string name="updater_install">Install</string>
+    <string name="updater_disconnect">Disconnect FoxNet before installing.</string>
+    <string name="updater_permission">Android may ask you to allow installation from FoxNet. Return here and tap Install again.</string>
+    <string name="updater_download_failed">Download or APK verification failed.</string>
+    <string name="updater_retry">Retry</string>
+    <string name="updater_debug_hint">Debug only: the stable GitHub APK must fail the application ID check. For a positive install test, choose a newer APK with the same debug signature.</string>
+    <string name="updater_debug_pick">Choose test APK</string>
 </resources>
