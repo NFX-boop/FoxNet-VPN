@@ -1,7 +1,6 @@
 package com.foxnet.app.update
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +33,7 @@ import com.foxnet.app.BuildConfig
 import com.foxnet.app.R
 import com.foxnet.app.enums.ConnectionState
 import com.foxnet.app.services.tile.FptnTileService
+import com.foxnet.app.ui.common.legacyDrawableBackground
 import com.foxnet.app.ui.theme.Hint
 import com.foxnet.app.ui.theme.Primary
 import com.foxnet.app.ui.theme.Secondary
@@ -69,16 +69,12 @@ internal fun UpdateInfoSection() {
     val state by UpdateStore.state.collectAsState()
     val vpn by FptnTileService.getServiceStateMutableLiveData().observeAsState(ConnectionState.DISCONNECTED)
     var auto by remember { mutableStateOf(UpdateStore.autoEnabled(context)) }
-    val skipped by UpdateStore.skippedVersion.collectAsState()
-    var versionTaps by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { UpdateStore.loadSkipped(context) }
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp).background(Color(0xFF242C39), RoundedCornerShape(16.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(stringResource(R.string.updater_title), color = White, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-        Text(stringResource(R.string.updater_installed, BuildConfig.VERSION_NAME), color = Hint, fontSize = 12.sp,
-            modifier = Modifier.clickable { versionTaps = (versionTaps + 1).coerceAtMost(7) })
+        Text(stringResource(R.string.updater_installed, BuildConfig.VERSION_NAME), color = Hint, fontSize = 12.sp)
         if (!BuildConfig.DEBUG) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.updater_auto), color = White, fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -106,24 +102,51 @@ internal fun UpdateInfoSection() {
         if (candidate != null && candidate.notes.isNotBlank()) {
             Text(candidate.notes, color = Hint, fontSize = 12.sp)
         }
-        if (versionTaps >= 7) {
-            Text(stringResource(R.string.updater_manage), color = White, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-            if (candidate != null) {
-                val hidden = !UpdateOfferPolicy.show(candidate.code, skipped)
-                Text(stringResource(if (hidden) R.string.updater_skipped_hint else R.string.updater_skip_hint),
-                    color = Hint, fontSize = 12.sp)
-                TextButton(onClick = { UpdateStore.setSkipped(context, candidate, !hidden) }) {
-                    Text(if (hidden) stringResource(R.string.updater_unskip)
-                        else stringResource(R.string.updater_skip, candidate.version), color = Secondary)
-                }
-            } else {
-                Text(stringResource(R.string.updater_no_skip), color = Hint, fontSize = 12.sp)
+    }
+}
+
+/** Advanced settings only. Skipping never disables checks or manual downloads. */
+@Composable
+internal fun UpdateManagementSection() {
+    val context = LocalContext.current
+    val state by UpdateStore.state.collectAsState()
+    val skipped by UpdateStore.skippedVersion.collectAsState()
+    LaunchedEffect(Unit) { UpdateStore.loadSkipped(context) }
+    val candidate = when (val current = state) {
+        is UpdateState.Available -> current.candidate
+        is UpdateState.Failed -> current.candidate
+        else -> null
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp)
+            .legacyDrawableBackground(R.drawable.round_settings_back_white10_20)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(stringResource(R.string.updater_manage), color = White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        if (candidate != null) {
+            val hidden = !UpdateOfferPolicy.show(candidate.code, skipped)
+            Text(stringResource(if (hidden) R.string.updater_skipped_hint else R.string.updater_skip_hint),
+                color = Hint, fontSize = 12.sp, lineHeight = 17.sp)
+            TextButton(onClick = { UpdateStore.setSkipped(context, candidate, !hidden) }) {
+                Text(if (hidden) stringResource(R.string.updater_unskip)
+                    else stringResource(R.string.updater_skip, candidate.version), color = Secondary)
             }
-            TextButton(onClick = { versionTaps = 0 }) {
-                Text(stringResource(R.string.updater_hide_manage), color = Hint)
+        } else {
+            val message = when (state) {
+                UpdateState.Checking -> R.string.updater_checking
+                is UpdateState.Downloading, is UpdateState.Ready -> R.string.updater_manage_busy
+                UpdateState.CheckFailed -> R.string.updater_check_failed
+                else -> R.string.updater_no_skip
+            }
+            Text(stringResource(message), color = Hint, fontSize = 12.sp, lineHeight = 17.sp)
+            if (state !is UpdateState.Checking && state !is UpdateState.Downloading && state !is UpdateState.Ready) {
+                TextButton(onClick = { UpdateStore.check(context, manual = true) }) {
+                    Text(stringResource(R.string.updater_check), color = Secondary)
+                }
             }
         }
-        DebugUpdateControls()
     }
 }
 

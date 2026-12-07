@@ -409,18 +409,15 @@
     <string name="updater_install">Установить</string>
     <string name="updater_disconnect">Отключите FoxNet перед установкой.</string>
     <string name="updater_permission">Android может запросить разрешение на установку из FoxNet. Вернитесь и снова нажмите «Установить».</string>
-    <string name="updater_download_failed">Ошибка загрузки или проверки APK.</string>
     <string name="updater_retry">Повторить</string>
-    <string name="updater_debug_hint">Только debug: стабильный APK GitHub должен быть отклонён из-за другого ID. Для проверки установки выберите более новый APK с той же тестовой подписью.</string>
-    <string name="updater_debug_pick">Выбрать тестовый APK</string>
     <string name="updater_manage">Управление обновлениями</string>
-    <string name="updater_skip_hint">Скрыть эту сборку на главном экране. Она останется доступна здесь, а новые сборки будут предлагаться как обычно.</string>
-    <string name="updater_skipped_hint">Эта сборка скрыта на главном экране. Её по-прежнему можно скачать здесь.</string>
+    <string name="updater_skip_hint">Скрыть эту сборку на главном экране. Она останется доступна в разделе «Информация», а новые сборки будут предлагаться как обычно.</string>
+    <string name="updater_skipped_hint">Эта сборка скрыта на главном экране. Её по-прежнему можно скачать в разделе «Информация».</string>
     <string name="updater_skip">Пропустить обновление %1$s</string>
     <string name="updater_unskip">Вернуть предложение обновления</string>
     <string name="updater_no_skip">Нет обновления для пропуска. Сначала проверьте наличие обновлений.</string>
-    <string name="updater_hide_manage">Скрыть дополнительные параметры</string>
     <string name="updater_verification_failed">APK не прошёл проверку. Установка отменена.</string>
     <string name="updater_transfer_failed">Не удалось загрузить APK. Проверьте соединение и свободное место.</string>
     <string name="updater_install_failed">Не удалось открыть установщик Android. Повторите попытку.</string>
+    <string name="updater_manage_busy">Завершите или отмените текущую загрузку перед управлением обновлениями.</string>
 </resources>

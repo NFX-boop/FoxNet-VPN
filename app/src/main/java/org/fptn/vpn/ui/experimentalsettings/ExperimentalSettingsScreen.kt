@@ -67,6 +67,7 @@ import com.foxnet.app.ui.theme.Secondary
 import com.foxnet.app.ui.theme.Hint
 import com.foxnet.app.ui.theme.White
 import com.foxnet.app.utils.SharedPrefUtils
+import com.foxnet.app.update.UpdateManagementSection
 
 private const val TAG = "ExperimentalSettingsScreen"
 private val ATTEMPTS_COUNT_VALUES = intArrayOf(5, 15, 35, Int.MAX_VALUE)
@@ -571,6 +572,7 @@ fun ExperimentalSettingsScreen(
                     .clickable { resetToDefault() }
                     .padding(vertical = 3.dp),
             )
+            UpdateManagementSection()
         }
 
         BottomNavBar(
