@@ -201,7 +201,10 @@ public class FptnService extends VpnService {
 
     @Override
     public IBinder onBind(Intent intent) {
-        return binder;
+        if (intent != null && ACTION_BIND.equals(intent.getAction())) {
+            return binder;
+        }
+        return super.onBind(intent);
     }
     /* binder part END */
 
