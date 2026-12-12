@@ -40,6 +40,7 @@ import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.VpnService;
@@ -75,6 +76,7 @@ import com.foxnet.app.services.snichecker.SniCheckerServiceState;
 import com.foxnet.app.services.tile.FptnTileService;
 import com.foxnet.app.services.websocket.DnsServers;
 import com.foxnet.app.utils.NetworkUtils;
+import com.foxnet.app.utils.NetworkUtils.AddressSnapshot;
 import com.foxnet.app.utils.NotificationUtils;
 import com.foxnet.app.utils.RemoteExclusionListSync;
 import com.foxnet.app.utils.SharedPrefUtils;
@@ -161,7 +163,7 @@ public class FptnService extends VpnService {
     private PendingIntent reconnectPendingIntent;
 
     // Main watcher only. All ownership changes are guarded by the service monitor.
-    private ConnectivityManager.NetworkCallback networkCallback;
+    private MainNetworkCallback networkCallback;
     private boolean networkCallbackRemovalPending;
     private boolean networkCallbackClosed;
     private ConnectivityManager connectivityManager;
@@ -565,55 +567,193 @@ public class FptnService extends VpnService {
         if (networkCallback != null) {
             return;
         }
-        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
-            @Override
-            public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
-                super.onCapabilitiesChanged(network, networkCapabilities);
-                if (!isCurrentNetworkCallback(this)) {
-                    return;
-                }
-
-                FptnConnection currentConnection = activeConnection.get();
-                ConnectionState connectionState = Optional.ofNullable(serviceStateMutableLiveData.getValue())
-                        .map(FptnServiceState::getConnectionState).orElse(null);
-                if (currentConnection != null && connectionState == ConnectionState.CONNECTED) {
-                    Network activeNetwork = connectivityManager.getActiveNetwork();
-                    NetworkCapabilities activeNetworkCapabilities = connectivityManager.getNetworkCapabilities(activeNetwork);
-                    if (activeNetworkCapabilities != null && activeNetworkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                        boolean needReconnectByNetworkType = false;
-                        boolean reconnectOnChangeNetworkTypeEnabled = SharedPrefUtils.getReconnectOnChangeNetworkTypeEnabled(FptnService.this);
-                        if (reconnectOnChangeNetworkTypeEnabled) {
-                            NetworkType activeNetworkType = NetworkUtils.getNetworkType(activeNetworkCapabilities);
-                            needReconnectByNetworkType = activeNetworkType != currentConnection.getCurrentNetworkType();
-                            if (needReconnectByNetworkType) {
-                                XLog.tag(TAG).i("Network type changed [%s -> %s] — triggering reconnect",
-                                        currentConnection.getCurrentNetworkType(), activeNetworkType);
-                                currentConnection.setCurrentNetworkType(activeNetworkType);
-                            }
-                        }
-
-                        boolean needReconnectByIp = false;
-                        boolean reconnectOnChangeIPEnabled = SharedPrefUtils.getReconnectOnChangeIPEnabled(FptnService.this);
-                        if (reconnectOnChangeIPEnabled) {
-                            String currentIPAddress = NetworkUtils.getCurrentIPAddress();
-                            needReconnectByIp = !Objects.equals(currentIPAddress, currentConnection.getCurrentIPAddress());
-                            if (needReconnectByIp) {
-                                XLog.tag(TAG).i("External IP changed [%s -> %s] — triggering reconnect",
-                                        currentConnection.getCurrentIPAddress(), currentIPAddress);
-                                currentConnection.setCurrentIPAddress(currentIPAddress);
-                            }
-                        }
-
-                        if ((needReconnectByNetworkType || needReconnectByIp) && isCurrentNetworkCallback(this)) {
-                            currentConnection.onNetworkChanged();
-                        }
-                    }
-                }
-            }
-        };
-
+        MainNetworkCallback callback = new MainNetworkCallback();
         registerMainCallback(callback);
         networkCallback = callback;
+    }
+
+    // Only the default for this UID is observed. It does not identify an existing socket's route.
+    // Guarded by the service monitor. K is Network in production, with value equality.
+    static final class PhysicalNetwork<K> {
+        private K selected;
+        private NetworkType type;
+        private NetworkType linkType;
+        private boolean rejectProperties;
+        private AddressSnapshot addresses = AddressSnapshot.UNKNOWN;
+        private int session;
+        private NetworkType lastType = NetworkType.UNKNOWN;
+        private AddressSnapshot lastAddresses = AddressSnapshot.UNKNOWN;
+
+        void available(K network) {
+            if (!Objects.equals(selected, network)) {
+                selected = network;
+                linkType = null;
+                rejectProperties = false;
+                type = null; // No capabilities yet. Link properties may arrive first.
+                addresses = AddressSnapshot.UNKNOWN;
+            }
+        }
+
+        boolean matches(K network) {
+            return selected != null && selected.equals(network);
+        }
+
+        void lost(K network) {
+            if (matches(network)) available(null);
+        }
+
+        void capabilities(K network, NetworkType next) {
+            if (!matches(network)) return;
+            // A temporary UNKNOWN on the same non-VPN Network need not be followed by link properties.
+            rejectProperties = false;
+            type = next;
+            if (linkType == null && next != NetworkType.UNKNOWN && addresses.isKnown()) linkType = next;
+        }
+
+        void untrusted(K network) {
+            if (!matches(network)) return;
+            rejectProperties = true;
+            linkType = null;
+            addresses = AddressSnapshot.UNKNOWN;
+            type = NetworkType.UNKNOWN;
+        }
+
+        void properties(K network, AddressSnapshot next) {
+            if (!matches(network) || rejectProperties) return;
+            addresses = next;
+            linkType = type == NetworkType.UNKNOWN ? null : type;
+        }
+
+        private boolean complete() {
+            return selected != null && type != null && type != NetworkType.UNKNOWN && addresses.isKnown();
+        }
+
+        void begin(int id) {
+            session = id;
+            lastType = complete() ? type : NetworkType.UNKNOWN;
+            lastAddresses = complete() && linkType == type ? addresses : AddressSnapshot.UNKNOWN;
+        }
+
+        boolean observe(int id, boolean connected, boolean watchIp, boolean watchType) {
+            if (session != id || !complete()) return false;
+            // A cached link can confirm a type change but cannot supply the new type's IP.
+            AddressSnapshot current = linkType == type ? addresses : AddressSnapshot.UNKNOWN;
+            boolean changed = connected && lastType != NetworkType.UNKNOWN
+                    && ((watchType && lastType != type) || (watchIp && lastAddresses.changedTo(current)));
+            lastType = type;
+            // After a signalled handoff, late dual-stack completion belongs to the new path.
+            lastAddresses = connected && !changed ? lastAddresses.advance(current) : current;
+            return changed;
+        }
+    }
+
+    private static int physicalTransportCount(NetworkCapabilities caps) {
+        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            return 0;
+        }
+        return (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? 1 : 0)
+                + (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 1 : 0)
+                + (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? 1 : 0);
+    }
+
+    private final class MainNetworkCallback extends ConnectivityManager.NetworkCallback {
+        private final PhysicalNetwork<Network> path = new PhysicalNetwork<>();
+        private boolean awaitingConfirmation;
+
+        @Override
+        public void onAvailable(@NonNull Network network) {
+            boolean previous;
+            synchronized (FptnService.this) {
+                if (!isCurrentNetworkCallback(this) || path.matches(network)) return;
+                previous = path.selected != null;
+                path.available(network);
+                awaitingConfirmation = true;
+            }
+            XLog.tag(TAG).d("default selected previous=%s", previous ? "present" : "absent");
+        }
+
+        @Override
+        public void onLost(@NonNull Network network) {
+            synchronized (FptnService.this) {
+                if (!isCurrentNetworkCallback(this) || !path.matches(network)) return;
+                path.lost(network);
+                awaitingConfirmation = false;
+            }
+            XLog.tag(TAG).d("default lost");
+        }
+
+        @Override
+        public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
+            update(network, () -> {
+                int count = physicalTransportCount(caps);
+                if (count == 0) {
+                    path.untrusted(network);
+                    return;
+                }
+                boolean usable = count == 1 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                path.capabilities(network, usable ? NetworkUtils.getNetworkType(caps) : NetworkType.UNKNOWN);
+            });
+        }
+
+        @Override
+        public void onLinkPropertiesChanged(@NonNull Network network, @NonNull LinkProperties properties) {
+            update(network, () -> path.properties(network, AddressSnapshot.from(properties)));
+        }
+
+        private void update(Network network, Runnable event) {
+            FptnConnection current;
+            boolean requested = false;
+            String confirmation = null;
+            synchronized (FptnService.this) {
+                if (!isCurrentNetworkCallback(this) || !path.matches(network)) return;
+                event.run();
+                if (!path.complete()) return;
+                current = activeConnection.get();
+                boolean hasSession = current != null && path.session == current.getConnectionId();
+                boolean watchIp = hasSession && SharedPrefUtils.getReconnectOnChangeIPEnabled(FptnService.this);
+                boolean watchType = hasSession && SharedPrefUtils.getReconnectOnChangeNetworkTypeEnabled(FptnService.this);
+                boolean isConnected = hasSession && connected();
+                NetworkType priorType = path.lastType;
+                AddressSnapshot priorAddresses = path.lastAddresses;
+                if (hasSession) {
+                    requested = path.observe(current.getConnectionId(), isConnected, watchIp, watchType);
+                    record(current, watchIp, watchType);
+                }
+                if (awaitingConfirmation) {
+                    awaitingConfirmation = false;
+                    boolean comparable = hasSession && priorType != NetworkType.UNKNOWN;
+                    boolean ipComparable = comparable && priorAddresses.isKnown() && path.linkType == path.type;
+                    confirmation = "default confirmed comparable=" + comparable
+                            + " typeChanged=" + (comparable && priorType != path.type)
+                            + " ipComparable=" + ipComparable
+                            + " ipChanged=" + (ipComparable && priorAddresses.changedTo(path.addresses))
+                            + (hasSession ? " connected=" + isConnected + " watchIp=" + watchIp
+                                    + " watchType=" + watchType : " reason=no_session")
+                            + " requested=" + requested;
+                }
+            }
+            // The observer's decision precedes the final ownership check and transport call.
+            if (confirmation != null) XLog.tag(TAG).d(confirmation);
+            if (!requested) return;
+            // Recheck ownership after releasing the monitor. Never run transport code under it.
+            synchronized (FptnService.this) {
+                if (!isCurrentNetworkCallback(this) || !path.matches(network) || !path.complete()
+                        || activeConnection.get() != current || !connected()) return;
+            }
+            XLog.tag(TAG).i("Confirmed network type or address changed — triggering reconnect");
+            current.onNetworkChanged();
+        }
+
+        private boolean connected() {
+            return Optional.ofNullable(serviceStateMutableLiveData.getValue())
+                    .map(FptnServiceState::getConnectionState).orElse(null) == ConnectionState.CONNECTED;
+        }
+
+        private void record(FptnConnection connection, boolean watchIp, boolean watchType) {
+            connection.setCurrentNetworkType(watchType ? path.lastType : NetworkType.UNKNOWN);
+            connection.setCurrentIPAddress(watchIp ? path.lastAddresses.key() : NetworkUtils.UNKNOWN_IP);
+        }
     }
 
     private synchronized boolean isCurrentNetworkCallback(ConnectivityManager.NetworkCallback callback) {
@@ -644,7 +784,7 @@ public class FptnService extends VpnService {
     }
 
     void registerMainCallback(ConnectivityManager.NetworkCallback callback) {
-        connectivityManager.registerNetworkCallback(NetworkUtils.createNetworkRequest(), callback);
+        connectivityManager.registerDefaultNetworkCallback(callback);
     }
 
     void unregisterMainCallback(ConnectivityManager.NetworkCallback callback) {
@@ -941,21 +1081,10 @@ public class FptnService extends VpnService {
 
         acquirePowerLock();
 
-        NetworkType networkType = NetworkType.UNKNOWN;
-        String currentIPAddress = NetworkUtils.UNKNOWN_IP;
-
         boolean reconnectOnChangeIPEnabled = SharedPrefUtils.getReconnectOnChangeIPEnabled(this);
         boolean reconnectOnChangeNetworkTypeEnabled = SharedPrefUtils.getReconnectOnChangeNetworkTypeEnabled(this);
         updateNetworkCallback(reconnectOnChangeIPEnabled, reconnectOnChangeNetworkTypeEnabled);
-        if (reconnectOnChangeIPEnabled || reconnectOnChangeNetworkTypeEnabled) {
-            if (reconnectOnChangeNetworkTypeEnabled) {
-                networkType = NetworkUtils.getActiveNetworkType(connectivityManager);
-            }
-
-            if (reconnectOnChangeIPEnabled) {
-                currentIPAddress = NetworkUtils.getCurrentIPAddress();
-            }
-        } else {
+        if (!reconnectOnChangeIPEnabled && !reconnectOnChangeNetworkTypeEnabled) {
             XLog.tag(TAG).d("Network change reconnect disabled in settings");
         }
         int delayBetweenAttempts = SharedPrefUtils.getDelayBetweenReconnect(this);
@@ -1022,8 +1151,8 @@ public class FptnService extends VpnService {
                 this,
                 nextConnectionId.getAndIncrement(),
                 serverEntity,
-                currentIPAddress,
-                networkType,
+                NetworkUtils.UNKNOWN_IP,
+                NetworkType.UNKNOWN,
                 maxReconnectCount,
                 fallbackThreshold,
                 delayBetweenAttempts,
@@ -1043,6 +1172,14 @@ public class FptnService extends VpnService {
         );
         connection.setConfigureVpnIntent(launchMainActivityPendingIntent);
         setActiveConnection(connection);
+        // Seed only from the same callback that will observe subsequent changes.
+        synchronized (this) {
+            if (networkCallback != null && isCurrentNetworkCallback(networkCallback)
+                    && activeConnection.get() == connection) {
+                networkCallback.path.begin(connection.getConnectionId());
+                networkCallback.record(connection, reconnectOnChangeIPEnabled, reconnectOnChangeNetworkTypeEnabled);
+            }
+        }
         connection.start();
     }
 

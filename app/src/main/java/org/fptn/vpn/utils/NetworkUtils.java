@@ -21,25 +21,146 @@
 package com.foxnet.app.utils;
 
 import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.system.OsConstants;
 
 import com.elvishew.xlog.XLog;
 
 import com.foxnet.app.enums.NetworkType;
 
+import java.math.BigInteger;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.util.Collections;
 import java.util.Enumeration;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
 public class NetworkUtils {
     private static final String TAG = NetworkUtils.class.getSimpleName();
 
     public static final String UNKNOWN_IP = "UNKNOWN";
+
+    /** Comparable addresses from one confirmed physical link. Never enumerate other interfaces. */
+    public static final class AddressSnapshot {
+        public static final AddressSnapshot UNKNOWN = new AddressSnapshot(
+                Collections.emptySet(), Collections.emptySet(), Collections.emptySet());
+
+        private final Set<String> ipv4;
+        private final Set<String> stable6;
+        private final Set<String> prefixes6;
+
+        private AddressSnapshot(Set<String> ipv4, Set<String> stable6, Set<String> prefixes6) {
+            this.ipv4 = ipv4;
+            this.stable6 = stable6;
+            this.prefixes6 = prefixes6;
+        }
+
+        public static AddressSnapshot from(LinkProperties link) {
+            if (link == null) {
+                return UNKNOWN;
+            }
+            Builder builder = new Builder(link.getInterfaceName());
+            for (LinkAddress address : link.getLinkAddresses()) {
+                builder.add(address.getAddress(), address.getPrefixLength(), address.getFlags());
+            }
+            return builder.build();
+        }
+
+        static final class Builder {
+            private final boolean usable;
+            private final Set<String> ipv4 = new TreeSet<>();
+            private final Set<String> stable6 = new TreeSet<>();
+            private final Set<String> prefixes6 = new TreeSet<>();
+
+            Builder(String name) {
+                String iface = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+                usable = !iface.isEmpty() && !iface.startsWith("tun") && !iface.startsWith("dummy")
+                        && !iface.matches("lo[0-9]*");
+            }
+
+            Builder add(InetAddress address, int prefix, int flags) {
+                if (!usable || address == null || address.isAnyLocalAddress() || address.isLoopbackAddress()
+                        || address.isLinkLocalAddress() || address.isMulticastAddress()
+                        || (flags & (OsConstants.IFA_F_TENTATIVE | OsConstants.IFA_F_DADFAILED
+                        | OsConstants.IFA_F_DEPRECATED)) != 0) {
+                    return this;
+                }
+                byte[] bytes = address.getAddress(); // Deliberately excludes IPv6 scope IDs.
+                BigInteger value = new BigInteger(1, bytes);
+                if (address instanceof Inet4Address) {
+                    // IFA_F_TEMPORARY aliases IFA_F_SECONDARY for IPv4.
+                    if (bytes[0] != 0 && (bytes[0] & 0xff) < 240) {
+                        ipv4.add(value.toString(16));
+                    }
+                } else if (address instanceof Inet6Address && prefix > 0 && prefix <= 128) {
+                    boolean temporary = (flags & OsConstants.IFA_F_TEMPORARY) != 0;
+                    if (!temporary) {
+                        stable6.add(value.toString(16));
+                    }
+                    // A temporary /128 provides no separable prefix for comparison.
+                    if (!temporary || prefix < 128) {
+                        prefixes6.add(value.shiftRight(128 - prefix).toString(16) + "/" + prefix);
+                    }
+                }
+                return this;
+            }
+
+            AddressSnapshot build() {
+                if (ipv4.isEmpty() && prefixes6.isEmpty()) {
+                    return UNKNOWN;
+                }
+                return new AddressSnapshot(new TreeSet<>(ipv4), new TreeSet<>(stable6), new TreeSet<>(prefixes6));
+            }
+        }
+
+        public boolean isKnown() {
+            return this != UNKNOWN;
+        }
+
+        /** Deterministic local key for the existing connection field. Never log this value. */
+        public String key() {
+            return isKnown() ? ipv4 + "|" + stable6 + "|" + prefixes6 : UNKNOWN_IP;
+        }
+
+        private static boolean replaced(Set<String> old, Set<String> next) {
+            return !old.isEmpty() && !next.isEmpty() && Collections.disjoint(old, next);
+        }
+
+        public boolean changedTo(AddressSnapshot next) {
+            if (!isKnown() || !next.isKnown()) {
+                return false;
+            }
+            boolean noSharedFamily = (ipv4.isEmpty() || next.ipv4.isEmpty())
+                    && (prefixes6.isEmpty() || next.prefixes6.isEmpty());
+            return noSharedFamily || replaced(ipv4, next.ipv4) || replaced(stable6, next.stable6)
+                    || replaced(prefixes6, next.prefixes6);
+        }
+
+        // X -> {X,Y} keeps X as the comparison anchor until X actually disappears.
+        private static Set<String> anchors(Set<String> old, Set<String> next) {
+            if (old.isEmpty()) return next;
+            if (next.isEmpty()) return old;
+            Set<String> shared = new TreeSet<>(old);
+            shared.retainAll(next);
+            return shared;
+        }
+
+        public AddressSnapshot advance(AddressSnapshot next) {
+            if (!next.isKnown()) return this;
+            if (!isKnown() || changedTo(next)) return next;
+            return new AddressSnapshot(anchors(ipv4, next.ipv4), anchors(stable6, next.stable6),
+                    anchors(prefixes6, next.prefixes6));
+        }
+    }
 
     public static String getCurrentIPAddress() {
         try {

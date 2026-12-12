@@ -1,5 +1,6 @@
 package com.foxnet.app.ui.splash
 
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -29,7 +30,7 @@ import com.foxnet.app.services.snichecker.SniCheckerServiceState
 /**
  * Compose replacement for the old `SplashActivity`.
  *
- * Shows the FoxNet logo (the same asset used as the app icon) on the app's charcoal
+ * Shows the dedicated transparent FoxNet splash logo on the app's charcoal
  * background and, in parallel, resolves where the app should continue
  * (login / home / bypass-methods) from the Room server count and the SNI checker
  * state. The resolved destination is delivered to [onRouteResolved].
@@ -69,9 +70,10 @@ fun SplashScreen(
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            painter = painterResource(R.drawable.foxnet_logo_icon),
+            painter = painterResource(R.drawable.foxnet_splash),
             contentDescription = null,
-            modifier = Modifier.size(160.dp),
+            // Match the system artwork on API 31+: 288 dp * 594 / 682 visible pixels.
+            modifier = Modifier.size(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 251.dp else 160.dp),
         )
     }
 }
