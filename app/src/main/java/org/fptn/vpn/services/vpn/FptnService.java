@@ -160,7 +160,10 @@ public class FptnService extends VpnService {
     // Pending Intent to reconnect from notification
     private PendingIntent reconnectPendingIntent;
 
+    // Main watcher only. All ownership changes are guarded by the service monitor.
     private ConnectivityManager.NetworkCallback networkCallback;
+    private boolean networkCallbackRemovalPending;
+    private boolean networkCallbackClosed;
     private ConnectivityManager connectivityManager;
     private volatile String pendingRevokeReason = null;
 
@@ -524,6 +527,7 @@ public class FptnService extends VpnService {
 
     @Override
     public void onDestroy() {
+        closeNetworkCallback();
         XLog.tag(TAG).i("Service destroyed [state=%s]", serviceStateMutableLiveData.getValue().getConnectionState());
 
         // Sync tile synchronously before cleanup — postValue inside disconnect() won't reach
@@ -548,11 +552,26 @@ public class FptnService extends VpnService {
     }
 
 
-    private synchronized void registerNetworkCallback() {
-        networkCallback = new ConnectivityManager.NetworkCallback() {
+    synchronized void updateNetworkCallback(boolean watchIp, boolean watchNetwork) {
+        if (networkCallbackClosed || (!watchIp && !watchNetwork)) {
+            unregisterNetworkCallback();
+            return;
+        }
+        if (networkCallbackRemovalPending) {
+            // Retry the same instance first. A second failure follows the normal setup error path.
+            removeRegisteredCallback();
+        }
+        // The request is identical for all enabled combinations. Events read both live preferences.
+        if (networkCallback != null) {
+            return;
+        }
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
                 super.onCapabilitiesChanged(network, networkCapabilities);
+                if (!isCurrentNetworkCallback(this)) {
+                    return;
+                }
 
                 FptnConnection currentConnection = activeConnection.get();
                 ConnectionState connectionState = Optional.ofNullable(serviceStateMutableLiveData.getValue())
@@ -585,7 +604,7 @@ public class FptnService extends VpnService {
                             }
                         }
 
-                        if (needReconnectByNetworkType || needReconnectByIp) {
+                        if ((needReconnectByNetworkType || needReconnectByIp) && isCurrentNetworkCallback(this)) {
                             currentConnection.onNetworkChanged();
                         }
                     }
@@ -593,14 +612,43 @@ public class FptnService extends VpnService {
             }
         };
 
-        connectivityManager.registerNetworkCallback(NetworkUtils.createNetworkRequest(), networkCallback);
+        registerMainCallback(callback);
+        networkCallback = callback;
     }
 
-    private synchronized void unregisterNetworkCallback() {
-        if (networkCallback != null) {
-            connectivityManager.unregisterNetworkCallback(networkCallback);
-            networkCallback = null;
+    private synchronized boolean isCurrentNetworkCallback(ConnectivityManager.NetworkCallback callback) {
+        return networkCallback == callback && !networkCallbackRemovalPending && !networkCallbackClosed;
+    }
+
+    synchronized void closeNetworkCallback() {
+        networkCallbackClosed = true;
+        unregisterNetworkCallback();
+    }
+
+    synchronized void unregisterNetworkCallback() {
+        if (networkCallback == null) {
+            return;
         }
+        try {
+            removeRegisteredCallback();
+        } catch (RuntimeException e) {
+            XLog.tag(TAG).w("Main network callback removal unconfirmed: %s", e.getClass().getSimpleName());
+        }
+    }
+
+    private void removeRegisteredCallback() {
+        networkCallbackRemovalPending = true;
+        unregisterMainCallback(networkCallback);
+        networkCallback = null;
+        networkCallbackRemovalPending = false;
+    }
+
+    void registerMainCallback(ConnectivityManager.NetworkCallback callback) {
+        connectivityManager.registerNetworkCallback(NetworkUtils.createNetworkRequest(), callback);
+    }
+
+    void unregisterMainCallback(ConnectivityManager.NetworkCallback callback) {
+        connectivityManager.unregisterNetworkCallback(callback);
     }
 
     public void enterWaitingForNetwork(int serverId) {
@@ -898,9 +946,8 @@ public class FptnService extends VpnService {
 
         boolean reconnectOnChangeIPEnabled = SharedPrefUtils.getReconnectOnChangeIPEnabled(this);
         boolean reconnectOnChangeNetworkTypeEnabled = SharedPrefUtils.getReconnectOnChangeNetworkTypeEnabled(this);
+        updateNetworkCallback(reconnectOnChangeIPEnabled, reconnectOnChangeNetworkTypeEnabled);
         if (reconnectOnChangeIPEnabled || reconnectOnChangeNetworkTypeEnabled) {
-            registerNetworkCallback();
-
             if (reconnectOnChangeNetworkTypeEnabled) {
                 networkType = NetworkUtils.getActiveNetworkType(connectivityManager);
             }
