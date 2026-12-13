@@ -76,6 +76,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -127,8 +128,14 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     @Setter
     private PendingIntent configureVpnIntent;
 
-    private volatile ParcelFileDescriptor vpnInterface;
-    private FileOutputStream outputStream;
+    private final AtomicBoolean shutdownStarted = new AtomicBoolean();
+    private volatile FptnService.Installation<ParcelFileDescriptor> working;
+    private volatile FileOutputStream outputStream;
+
+    private ParcelFileDescriptor workingDescriptor() {
+        var generation = working;
+        return generation == null ? null : generation.descriptor;
+    }
 
     private volatile boolean tunNeedsRecreate = false;
     private volatile boolean connectedOnce = false;
@@ -217,13 +224,26 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         XLog.tag(TAG).i("Connection started [id=%d, server=%s, thread=%d]",
                 connectionId, serverEntity.getServerInfo(), Thread.currentThread().getId());
         try {
+            if (shutdownStarted.get()) return;
             sendConnectionStateToService(ConnectionState.CONNECTING);
 
             if (bypassDomains != null && !bypassDomains.isEmpty()) {
-                splitter = new Splitter(bypassDomains, bypassAddresses, this);
+                Splitter created = new Splitter(bypassDomains, bypassAddresses, this);
+                boolean accepted;
+                synchronized (service.tuns) {
+                    accepted = !shutdownStarted.get();
+                    if (accepted) splitter = created;
+                }
+                if (!accepted) {
+                    created.close();
+                    return;
+                }
             }
 
             setupTun();
+            if (!service.tuns.working(service.tuns.current, working)) {
+                throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+            }
             webSocketClient.startWebSocket();
             configureConnectionTimeSpeedScheduler();
 
@@ -247,16 +267,66 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                     connectionId, e.getClass().getSimpleName(), e.getMessage(), webSocketClient.isStarted());
             pendingShutdownReason = FptnService.DISCONNECT_REASON_UNEXPECTED_ERROR;
         } finally {
-            shutdown();
+            // Give an already classified terminal loss a chance to replace W before close.
+            try {
+                sendConnectionStateToService(ConnectionState.DISCONNECTED, pendingShutdownReason);
+            } finally {
+                shutdown();
+            }
         }
     }
 
     private void setupTun() throws UnknownHostException, PVNClientException {
-        if (outputStream != null) {
-            try { outputStream.close(); } catch (IOException ignored) {}
-            outputStream = null;
+        var ledger = service.tuns;
+        var ticket = ledger.current;
+        if (!ledger.live(ticket) || ticket.owner != connectionId || shutdownStarted.get()) {
+            throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+        }
+        VpnService.Builder builder;
+        try {
+            builder = prepareTun();
+        } catch (SecurityException denied) {
+            service.tuns.deny(connectionId);
+            throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+        } catch (UnknownHostException preparation) {
+            // A failed address conversion before establish did not revoke a retry's B.
+            if (ledger.live(ticket) && ticket.session.retryProtection && ledger.matches(ledger.selected, 0)) {
+                throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+            }
+            throw preparation;
         }
 
+        FptnService.Installation<ParcelFileDescriptor> previous = null;
+        FptnService.Installation<ParcelFileDescriptor> before = null;
+        FileOutputStream oldStream = null;
+        try {
+            synchronized (ledger) {
+                if (shutdownStarted.get() || !ledger.live(ticket) || currentThread.isInterrupted()) {
+                    throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+                }
+                before = ledger.selected;
+                var next = ledger.install(ticket, connectionId, builder::establish);
+                if (next == null) throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+
+                previous = working;
+                oldStream = outputStream;
+                outputStream = null;
+                working = next;
+                if (!ledger.working(ticket, next)) throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+                outputStream = new FileOutputStream(next.descriptor.getFileDescriptor());
+                tunNeedsRecreate = false;
+            }
+        } catch (SecurityException denied) {
+            ledger.deny(connectionId);
+            throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+        } finally {
+            ledger.releaseReplacedBlocker(before);
+            releaseTun(oldStream, previous);
+        }
+        XLog.tag(TAG).i("[id=%d] TUN interface established", connectionId);
+    }
+
+    private VpnService.Builder prepareTun() throws UnknownHostException, PVNClientException {
         VpnService.Builder builder = service.new Builder();
         builder.setMtu(MAX_PACKET_SIZE);
         builder.setBlocking(true);
@@ -266,31 +336,68 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         }
         configurePerAppMode(builder);
         configureAddressesAndRoutes(builder);
+        return builder;
+    }
 
-        ParcelFileDescriptor previous;
-        synchronized (service) {
-            previous = vpnInterface;
-            vpnInterface = builder.establish();
+    private void releaseTun(FileOutputStream stream, FptnService.Installation<ParcelFileDescriptor> generation) {
+        try {
+            if (stream != null) stream.close();
+        } catch (IOException | RuntimeException e) {
+            XLog.tag(TAG).w("TUN output close failed");
+        } finally {
+            if (generation != null) generation.release();
         }
-        if (previous != null) {
-            try { previous.close(); } catch (IOException ignored) {}
-        }
+    }
 
-        XLog.tag(TAG).i("[id=%d] TUN interface established [fd=%s]", connectionId, vpnInterface);
-        if (isTunInterfaceValid(vpnInterface)) {
-            outputStream = new FileOutputStream(vpnInterface.getFileDescriptor());
-        } else {
-            throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+    // Only the stream that actually failed may retire its generation.
+    private void detachTun(FileOutputStream failed) {
+        FileOutputStream stream;
+        FptnService.Installation<ParcelFileDescriptor> generation;
+        synchronized (service.tuns) {
+            if (failed != null) {
+                if (failed != outputStream || shutdownStarted.get() || currentThread.isInterrupted()
+                        || working == null || service.tuns.selected != working) return;
+                tunNeedsRecreate = true;
+            }
+            generation = working;
+            working = null;
+            stream = outputStream;
+            outputStream = null;
+            service.tuns.forget(generation);
+        }
+        releaseTun(stream, generation);
+    }
+
+    private FileInputStream openTunInput() {
+        // Only borrow the descriptor while detachTun cannot retire it. Never read under this lock.
+        synchronized (service.tuns) {
+            ParcelFileDescriptor fd = workingDescriptor();
+            return fd == null ? null : new FileInputStream(fd.getFileDescriptor());
+        }
+    }
+
+    private boolean recreateDamagedTun() {
+        synchronized (service.tuns) {
+            var ticket = service.tuns.current;
+            if (!tunNeedsRecreate || working != null || service.tuns.selected != null
+                    || shutdownStarted.get() || currentThread.isInterrupted()
+                    || ticket.owner != connectionId || !service.tuns.live(ticket)) return false;
+            tunNeedsRecreate = false;
+        }
+        XLog.tag(TAG).i("[id=%d] TUN closed — recreating interface", connectionId);
+        try {
+            setupTun(); // Revalidates the ticket after preparation and before establish.
+            XLog.tag(TAG).i("[id=%d] TUN interface recreated successfully", connectionId);
+            return true;
+        } catch (Exception e) {
+            XLog.tag(TAG).e("[id=%d] Failed to recreate TUN: %s", connectionId, e.getMessage());
+            return false;
         }
     }
 
     private boolean runTunReadLoop(byte[] byteBuffer) throws InterruptedException, WebSocketAlreadyShutdownException {
-        ParcelFileDescriptor tunInterface = vpnInterface;
-        if (tunInterface == null) {
-            return false;
-        }
-
-        try (FileInputStream inputStream = new FileInputStream(tunInterface.getFileDescriptor())) {
+        try (FileInputStream inputStream = openTunInput()) {
+            if (inputStream == null) return recreateDamagedTun();
             while (!currentThread.isInterrupted()) {
                 int length = inputStream.read(byteBuffer);
 
@@ -305,8 +412,9 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                         blockedResponse = domainBlocker.blockBySni(packet);
                     }
                     if (blockedResponse != null) {
-                        if (outputStream != null) {
-                            outputStream.write(blockedResponse);
+                        FileOutputStream stream = outputStream;
+                        if (stream != null) {
+                            stream.write(blockedResponse);
                         }
                         continue;
                     }
@@ -321,19 +429,8 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
 
             }
         } catch (IOException ex) {
-            if (tunNeedsRecreate && !currentThread.isInterrupted()) {
-                XLog.tag(TAG).i("[id=%d] TUN closed — recreating interface", connectionId);
-                try {
-                    setupTun();
-                    tunNeedsRecreate = false;
-                    XLog.tag(TAG).i("[id=%d] TUN interface recreated successfully", connectionId);
-                    return true;
-                } catch (Exception e) {
-                    XLog.tag(TAG).e("[id=%d] Failed to recreate TUN: %s", connectionId, e.getMessage());
-                }
-            } else {
-                XLog.tag(TAG).w("[id=%d] TUN interface closed: %s", connectionId, ex.getMessage());
-            }
+            if (tunNeedsRecreate) return recreateDamagedTun();
+            XLog.tag(TAG).w("[id=%d] TUN interface closed: %s", connectionId, ex.getMessage());
         }
         return false;
     }
@@ -409,36 +506,23 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     }
 
     public void shutdown() {
+        if (!shutdownStarted.compareAndSet(false, true)) return;
         XLog.tag(TAG).i("[id=%d] Shutting down [alreadyInterrupted=%b]",
                 connectionId, currentThread.isInterrupted());
-        if (!currentThread.isInterrupted()) {
-            currentThread.interrupt();
-        }
-        if (outputStream != null) {
+        if (!currentThread.isInterrupted()) currentThread.interrupt();
+        detachTun(null);
+        try {
+            if (splitter != null) {
+                splitter.close();
+                splitter = null;
+            }
+        } finally {
             try {
-                outputStream.close();
-            } catch (IOException e) {
-                XLog.tag(TAG).d("Unable to close output stream", e);
+                webSocketClient.shutdown();
+            } finally {
+                scheduler.shutdown();
             }
         }
-        synchronized (service) {
-            if (vpnInterface != null) {
-                try {
-                    vpnInterface.close();
-                } catch (IOException e) {
-                    XLog.tag(TAG).d("Unable to close interface", e);
-                }
-                vpnInterface = null;
-            }
-        }
-        if (splitter != null) {
-            splitter.close();
-            splitter = null;
-        }
-        webSocketClient.shutdown();
-        scheduler.shutdown();
-
-        sendConnectionStateToService(ConnectionState.DISCONNECTED, pendingShutdownReason);
     }
 
     private void configureConnectionTimeSpeedScheduler() {
@@ -535,22 +619,25 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     private void onConnectionOpen() {
         XLog.tag(TAG).i("[id=%d] WebSocket connected [reconnectCount=%d]",
                 connectionId, reconnectCount.get());
-        if (!isTunInterfaceValid(vpnInterface)) {
+        var generation = working;
+        if (generation == null || !isTunInterfaceValid(generation.descriptor)) {
             XLog.tag(TAG).i("[id=%d] WebSocket opened but TUN is gone — VPN revoked, disconnecting", connectionId);
             webSocketClient.stopWebSocket();
-            service.disconnectSilently(connectionId);
+            service.disconnectSilently(connectionId, generation);
             return;
         }
+        if (!service.tuns.working(service.tuns.current, generation)) return;
         reconnectCount.set(0);
         connectedOnce = true;
         if (!currentThread.isInterrupted()) {
-            sendConnectionStateToService(ConnectionState.CONNECTED);
+            service.updateConnectionState(ConnectionState.CONNECTED, reconnectCount.get(), connectionId, null, generation);
             cancelReconnectTask();
         }
     }
 
     private void onMessageReceived(byte[][] packets) {
         int written = 0;
+        FileOutputStream stream = outputStream;
 
         try {
             for (byte[] data : packets) {
@@ -561,7 +648,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                 if (packet.isOk() && splitter != null) {
                     splitter.handleInbound(packet);
                 }
-                FileOutputStream stream = outputStream;
+                stream = outputStream;
                 if (stream == null) {
                     break;
                 }
@@ -574,17 +661,13 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         } catch (Exception e) {
             XLog.tag(TAG).w("[id=%d] Failed to write packet batch to TUN after %d bytes: %s",
                     connectionId, written, e.getMessage());
-            if (!tunNeedsRecreate && !currentThread.isInterrupted()) {
-                tunNeedsRecreate = true;
-                if (vpnInterface != null) {
-                    try { vpnInterface.close(); } catch (IOException ignored) {}
-                }
-            }
+            if (stream != null) detachTun(stream);
         }
     }
 
     public void onConnectionFailure() {
-        boolean tunValid = isTunInterfaceValid(vpnInterface);
+        var generation = working;
+        boolean tunValid = generation != null && isTunInterfaceValid(generation.descriptor);
         XLog.tag(TAG).w("[id=%d] Connection failure detected [wsStarted=%b, tunValid=%b, reconnectActive=%b]",
                 connectionId,
                 webSocketClient.isStarted(),
@@ -592,7 +675,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                 onFailureScheduledTask != null && !onFailureScheduledTask.isCancelled());
         if (!tunValid) {
             XLog.tag(TAG).i("[id=%d] Disconnecting silently [tunValid=%b]", connectionId, tunValid);
-            service.disconnectSilently(connectionId);
+            service.disconnectSilently(connectionId, generation);
             return;
         }
         if (!connectedOnce) {
@@ -613,12 +696,12 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                 if (!NetworkUtils.isOnline(connectivityManager)) {
                     XLog.tag(TAG).i("[id=%d] No internet — suspending reconnect, entering WAITING_FOR_NETWORK", connectionId);
                     cancelReconnectTask();
-                    service.enterWaitingForNetwork(serverEntity.getId());
+                    service.enterWaitingForNetwork(serverEntity.getId(), connectionId);
                     return;
                 }
                 int currentCount = reconnectCount.incrementAndGet();
                 XLog.tag(TAG).i("[id=%d] Reconnecting [attempt %d/%d]", connectionId, currentCount, maxReconnectCount);
-                if (!currentThread.isInterrupted() && isTunInterfaceValid(vpnInterface) && currentCount <= maxReconnectCount) {
+                if (!currentThread.isInterrupted() && isTunInterfaceValid(workingDescriptor()) && currentCount <= maxReconnectCount) {
                     if (fallbackThreshold > 0 && currentCount >= fallbackThreshold) {
                         XLog.tag(TAG).i("[id=%d] Fallback triggered [attempt %d/%d] — requesting all-server scan",
                                 connectionId, currentCount, fallbackThreshold);
@@ -673,23 +756,27 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     }
 
     private void sendSpeedInfoAndDurationToService(String downloadSpeed, String uploadSpeed, long duration, long totalDownload, long totalUpload, long downloadBps, long uploadBps) {
-        service.updateSpeedInfo(downloadSpeed, uploadSpeed, duration, totalDownload, totalUpload, downloadBps, uploadBps);
+        service.updateSpeedInfo(connectionId, downloadSpeed, uploadSpeed, duration, totalDownload, totalUpload, downloadBps, uploadBps);
     }
 
     private void sendConnectionStateToService(ConnectionState connectionState) {
-        service.updateConnectionState(connectionState, reconnectCount.get(), connectionId, null);
+        service.updateConnectionState(connectionState, reconnectCount.get(), connectionId, null, null);
     }
 
     private void sendConnectionStateToService(ConnectionState connectionState, String disconnectReason) {
-        service.updateConnectionState(connectionState, reconnectCount.get(), connectionId, disconnectReason);
+        service.updateConnectionState(connectionState, reconnectCount.get(), connectionId, disconnectReason, null);
     }
 
     private void sendConnectionStateToService(ConnectionState connectionState, int count) {
-        service.updateConnectionState(connectionState, count, connectionId, null);
+        service.updateConnectionState(connectionState, count, connectionId, null, null);
     }
 
     private boolean isTunInterfaceValid(ParcelFileDescriptor vpnInterface) {
-        return vpnInterface != null && vpnInterface.getFileDescriptor() != null && vpnInterface.getFileDescriptor().valid();
+        try {
+            return vpnInterface != null && vpnInterface.getFileDescriptor() != null && vpnInterface.getFileDescriptor().valid();
+        } catch (IllegalStateException closed) {
+            return false;
+        }
     }
 
     @Override
