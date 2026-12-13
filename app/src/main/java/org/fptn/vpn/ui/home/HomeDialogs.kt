@@ -79,7 +79,7 @@ fun VpnSwitchDialog(onSwitch: () -> Unit, onCancel: () -> Unit) {
 }
 
 @Composable
-fun VpnSetupErrorDialog(onOk: () -> Unit, onOpenVpnSettings: () -> Unit) {
+fun VpnSetupErrorDialog(messageRes: Int, onOk: () -> Unit, onOpenVpnSettings: () -> Unit) {
     AlertDialog(
         shape = RoundedCornerShape(24.dp),
         containerColor = colorResource(R.color.better_background),
@@ -89,7 +89,7 @@ fun VpnSetupErrorDialog(onOk: () -> Unit, onOpenVpnSettings: () -> Unit) {
         iconContentColor = White,
         onDismissRequest = onOk,
         title = { Text(stringResource(R.string.vpn_setup_error_title)) },
-        text = { Text(stringResource(R.string.vpn_setup_error_message)) },
+        text = { Text(stringResource(messageRes)) },
         confirmButton = {
             TextButton(onClick = onOk) { Text(stringResource(android.R.string.ok)) }
         },

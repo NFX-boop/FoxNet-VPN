@@ -174,7 +174,12 @@ fun HomeScreen(
 
     var showTokenReminderDialog by remember { mutableStateOf(false) }
     var showVpnSwitchDialog by remember { mutableStateOf(false) }
-    var showVpnSetupErrorDialog by remember { mutableStateOf(false) }
+    val killSwitchFailure = connectionState == ConnectionState.DISCONNECTED &&
+        viewModel.isKillSwitchActivationFailure(serviceState.exception)
+    var vpnSetupMessage by remember(killSwitchFailure) {
+        mutableStateOf<Int?>(if (killSwitchFailure) R.string.kill_switch_activation_failed else null)
+    }
+    val showVpnSetupErrorDialog = vpnSetupMessage != null
     var showConnectFailedHelpDialog by remember { mutableStateOf(false) }
     var connectFailedTokenStale by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
@@ -191,7 +196,7 @@ fun HomeScreen(
         if (result.resultCode == Activity.RESULT_OK) {
             FptnService.startToConnect(context, selectedServer)
         } else {
-            showVpnSetupErrorDialog = true
+            vpnSetupMessage = R.string.vpn_setup_error_message
         }
     }
 
@@ -388,7 +393,8 @@ fun HomeScreen(
         }
         val exception = serviceState.exception ?: return@LaunchedEffect
         when {
-            exception.errorCode == ErrorCode.VPN_INTERFACE_ERROR -> showVpnSetupErrorDialog = true
+            killSwitchFailure -> Unit // Already selected above, including on return from the background.
+            exception.errorCode == ErrorCode.VPN_INTERFACE_ERROR -> vpnSetupMessage = R.string.vpn_setup_error_message
             // Token errors are rendered by the independent modal sheet below, not a Snackbar.
             ErrorCode.isNeedToOfferRefreshToken(exception.errorCode) -> Unit
 
@@ -621,6 +627,18 @@ fun HomeScreen(
 
     }
 
+    vpnSetupMessage?.let { message ->
+        VpnSetupErrorDialog(
+            messageRes = message,
+            onOk = { vpnSetupMessage = null },
+            onOpenVpnSettings = {
+                vpnSetupMessage = null
+                context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+            },
+        )
+    }
+    if (vpnSetupMessage == R.string.kill_switch_activation_failed) return
+
     // A separate modal layer keeps the home layout (including Auto) in place.
     // Avoid stacking it with existing permission/setup dialogs.
     if (tokenError != null &&
@@ -693,16 +711,6 @@ fun HomeScreen(
                 connectVpn()
             },
             onCancel = { showVpnSwitchDialog = false },
-        )
-    }
-
-    if (showVpnSetupErrorDialog) {
-        VpnSetupErrorDialog(
-            onOk = { showVpnSetupErrorDialog = false },
-            onOpenVpnSettings = {
-                showVpnSetupErrorDialog = false
-                context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
-            },
         )
     }
 

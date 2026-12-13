@@ -96,6 +96,9 @@ public class SpeedTestUtils {
                     .collect(Collectors.toList());
             try {
                 SpeedTestResult result = executor.invokeAny(tasks, SEARCH_BEST_SERVER_MAX_TIMEOUT, TimeUnit.SECONDS);
+                if (result == null || result.getServerEntity() == null) {
+                    throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
+                }
                 XLog.tag(TAG).i("Fastest server found via login [server=%s]", result.getServerEntity().getServerInfo());
                 return result;
             } catch (InterruptedException e) {
@@ -114,9 +117,10 @@ public class SpeedTestUtils {
             } finally {
                 executor.shutdownNow();
             }
+        } else {
+            throw new PVNClientException(ErrorCode.SERVER_LIST_NULL_OR_EMPTY);
         }
-        return null;
-        //throw new PVNClientException(ErrorCode.SERVER_LIST_NULL_OR_EMPTY);
+        return null; // Interrupted selection only. The caller checks the interrupt flag.
     }
 
     private static List<ServerEntity> selectServersForTesting(List<ServerEntity> servers) {

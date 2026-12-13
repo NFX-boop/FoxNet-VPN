@@ -90,9 +90,9 @@
     <string name="connect_failed_help_skip">Пропустить</string>
 
     <!--Сообщения об ошибках-->
-    <string name="server_list_is_empty">Список серверов пуст!</string>
+    <string name="server_list_is_empty">Нет подходящих серверов для автовыбора</string>
     <string name="find_fastest_server_timeout">Превышен временной лимит при поиске самого быстрого сервера!</string>
-    <string name="all_servers_are_unreachable">Все сервера недоступны!</string>
+    <string name="all_servers_are_unreachable">Не удалось автоматически выбрать сервер</string>
     <string name="connect_to_server_error">Сервер недоступен! Попробуйте использовать другой сервер.</string>
     <string name="dns_server_error">Ошибка сети! Не удалось получить DNS сервер!</string>
     <string name="waiting_for_network">Ожидание сети...</string>
@@ -350,8 +350,8 @@
     <string name="qr_import_failed">Не удалось применить токен. Повторите попытку или введите его вручную.</string>
     <string name="token_error_sheet_title">Проверьте токен доступа</string>
     <string name="token_error_sheet_auth">Сервер отклонил токен. Возможно, срок его действия истёк или токен был заменён.</string>
-    <string name="token_error_sheet_empty_title">Нет доступных серверов</string>
-    <string name="token_error_sheet_empty">В токене нет доступных серверов.</string>
+    <string name="token_error_sheet_empty_title">Нет серверов для автовыбора</string>
+    <string name="token_error_sheet_empty">В текущей конфигурации нет серверов, подходящих для автоматического выбора.</string>
     <string name="token_error_sheet_help">Получите актуальный токен у команды FoxNet VPN и обновите его в приложении.</string>
     <string name="token_error_open_channel">Открыть канал в Telegram</string>
     <string name="token_error_have_token">Обновить токен</string>

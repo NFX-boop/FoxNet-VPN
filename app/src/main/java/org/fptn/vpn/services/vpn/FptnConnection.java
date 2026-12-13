@@ -703,7 +703,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                 XLog.tag(TAG).i("[id=%d] Reconnecting [attempt %d/%d]", connectionId, currentCount, maxReconnectCount);
                 if (!currentThread.isInterrupted() && isTunInterfaceValid(workingDescriptor()) && currentCount <= maxReconnectCount) {
                     if (fallbackThreshold > 0 && currentCount >= fallbackThreshold) {
-                        XLog.tag(TAG).i("[id=%d] Fallback triggered [attempt %d/%d] — requesting all-server scan",
+                        XLog.tag(TAG).i("[id=%d] Fallback triggered [attempt %d/%d] — requesting automatic server selection",
                                 connectionId, currentCount, fallbackThreshold);
                         sendExceptionToService(new PVNClientException(ErrorCode.FALLBACK_TO_ALL_SERVERS));
                         onFailureInterrupt();

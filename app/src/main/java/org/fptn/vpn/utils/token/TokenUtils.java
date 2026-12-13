@@ -45,6 +45,7 @@ public final class TokenUtils {
     static {
         OBJECT_MAPPER = new ObjectMapper();
         OBJECT_MAPPER.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        OBJECT_MAPPER.configure(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, true);
     }
 
     private TokenUtils() {
@@ -53,14 +54,19 @@ public final class TokenUtils {
     public static List<ServerEntity> parseToken(String token) throws PVNClientException {
         List<ServerEntity> serverDtoList = new ArrayList<>();
 
-        // removes all whitespaces and non-visible characters (e.g., tab, \n) and prefixes fptn://  fptn: fptnb:
-        final String clearedToken = token.replaceAll("\\s+", "")
-                .replace("fptn://", "")
-                .replace("fptn:", "")
-                .replace("fptnb:", "");
+        if (token == null) {
+            throw new PVNClientException(ErrorCode.ACCESS_TOKEN_FORMAT_ERROR);
+        }
+        // Strip a single leading scheme. Preserve legacy plain Base64 input.
+        String normalized = token.replaceAll("\\s+", "");
+        if (normalized.isEmpty()) {
+            throw new PVNClientException(ErrorCode.ACCESS_TOKEN_FORMAT_ERROR);
+        }
+        boolean compressed = normalized.startsWith("fptnb:");
+        String clearedToken = normalized.replaceFirst("^(?:fptn://|fptn:|fptnb:)", "");
         try {
             String decodedToken;
-            if (token.contains("fptnb:")) {
+            if (compressed) {
                 decodedToken = BrotliUtils.decodeBrotliString(clearedToken);
             } else {
                 decodedToken = new String(Base64.getDecoder().decode(clearedToken));
@@ -89,14 +95,14 @@ public final class TokenUtils {
                     XLog.tag(TAG).d("Censored server parsed from token [server=%s]", serverEntity.getServerInfo());
                 }
             }
-        } catch (IOException e) {
-            XLog.tag(TAG).e("Failed to decode/parse FPTN token: %s", e.getMessage());
+        } catch (IOException | IllegalArgumentException e) {
+            XLog.tag(TAG).e("Failed to decode/parse FPTN token");
             throw new PVNClientException(ErrorCode.ACCESS_TOKEN_FORMAT_ERROR);
         }
 
         if (serverDtoList.isEmpty()) {
-            XLog.tag(TAG).e("Token parsed but no servers found — token may be invalid or expired");
-//            throw new PVNClientException(ErrorCode.SERVER_LIST_NULL_OR_EMPTY);
+            XLog.tag(TAG).e("Token contains no server entries");
+            throw new PVNClientException(ErrorCode.ACCESS_TOKEN_FORMAT_ERROR);
         }
 
         return serverDtoList;

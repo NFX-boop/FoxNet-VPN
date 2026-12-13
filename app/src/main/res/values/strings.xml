@@ -97,9 +97,9 @@
     <string name="telegram_bot_link" translatable="false">https://t.me/FoxNetVPN</string>
 
     <!--Error codes strings-->
-    <string name="server_list_is_empty">Server list is empty</string>
+    <string name="server_list_is_empty">No eligible servers for automatic selection</string>
     <string name="find_fastest_server_timeout">The time limit to find the fastest server has expired.</string>
-    <string name="all_servers_are_unreachable">All servers are currently unreachable.</string>
+    <string name="all_servers_are_unreachable">Could not automatically select a server.</string>
     <string name="connect_to_server_error">Server is unavailable! Please try using a different server.</string>
     <string name="dns_server_error">Network error: Failed to retrieve DNS information from the server.</string>
     <string name="vpn_interface_error">Failed to create the VPN interface.</string>
@@ -367,8 +367,8 @@
     <string name="qr_import_failed">Could not apply the token. Try again or enter it manually.</string>
     <string name="token_error_sheet_title">Check your access token</string>
     <string name="token_error_sheet_auth">The server rejected your token. It may have expired or been replaced.</string>
-    <string name="token_error_sheet_empty_title">No available servers</string>
-    <string name="token_error_sheet_empty">Your token does not contain any available servers.</string>
+    <string name="token_error_sheet_empty_title">No servers for automatic selection</string>
+    <string name="token_error_sheet_empty">The current configuration has no servers eligible for automatic selection.</string>
     <string name="token_error_sheet_help">Get a current token from the FoxNet VPN team and update it in the app.</string>
     <string name="token_error_open_channel">Open Telegram channel</string>
     <string name="token_error_have_token">Update token</string>

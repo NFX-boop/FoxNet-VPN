@@ -1178,18 +1178,20 @@ public class FptnService extends VpnService {
                         notifyWhileLive(ticket, getString(R.string.connecting_auto), "");
                         List<ServerEntity> serverEntities = appDatabase.serverDAO().getServerList(false);
                         SpeedTestResult loginResult = SpeedTestUtils.findServerByLogin(serverEntities, sniHostname, bypassCensorshipMethod, sniSpoofingMode);
-                        if (!tuns.live(ticket) || loginResult == null || Thread.currentThread().isInterrupted()) {
-                            return;
-                        }
-                        ServerEntity server = loginResult.getServerEntity();
+                        if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+                        ServerEntity server = loginResult == null ? null : loginResult.getServerEntity();
                         if (server == null) {
-                            return;
+                            throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
                         }
                         XLog.tag(TAG).i("Auto-selected server [id=%d, name=%s]", server.getId(), server.getName());
                         setSelectedServer(server.getId());
                         connect(server, sniHostname, loginResult.getAccessToken(), ticket);
                     } catch (PVNClientException e) {
-                        if (!tuns.live(ticket)) return;
+                        if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+                        if (e.errorCode == ErrorCode.SERVER_LIST_NULL_OR_EMPTY) {
+                            disconnect(ticket, e);
+                            return;
+                        }
                         // During a reconnect episode a failed scan is not terminal: the network may
                         // have just come back and not be usable yet. Keep recovering — only a cold
                         // user-initiated connect is allowed to fail hard.
@@ -1202,7 +1204,7 @@ public class FptnService extends VpnService {
                             }
                             return;
                         }
-                        XLog.tag(TAG).e("Auto-select failed — all servers unreachable: %s", e.getMessage());
+                        XLog.tag(TAG).e("Auto-select failed: %s", e.getMessage());
                         disconnect(ticket, e);
                     }
                 } else {
@@ -1444,7 +1446,7 @@ public class FptnService extends VpnService {
 
     private void handleFallbackToAllServers(Ticket ticket) {
         if (!tuns.live(ticket)) return;
-        XLog.tag(TAG).i("Fallback: initiating all-server scan after repeated failures");
+        XLog.tag(TAG).i("Fallback: starting automatic server selection after repeated failures");
         try {
             String sniHostname = SharedPrefUtils.getSniHostname(getApplicationContext());
             BypassCensorshipMethod bypassCensorshipMethod = SharedPrefUtils.getBypassCensorshipMethod(this);
@@ -1484,14 +1486,10 @@ public class FptnService extends VpnService {
                 List<ServerEntity> serverEntities = appDatabase.serverDAO().getServerList(false);
                 try {
                     SpeedTestResult loginResult = SpeedTestUtils.findServerByLogin(serverEntities, sniHostname, bypassCensorshipMethod, sniSpoofingMode);
-                    if (!tuns.live(ticket) || loginResult == null || Thread.currentThread().isInterrupted()) {
-                        return;
-                    }
-                    ServerEntity server = loginResult.getServerEntity();
+                    if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+                    ServerEntity server = loginResult == null ? null : loginResult.getServerEntity();
                     if (server == null) {
-                        XLog.tag(TAG).e("Fallback: all-server scan found no reachable server");
-                        disconnect(ticket, new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE));
-                        return;
+                        throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
                     }
                     XLog.tag(TAG).i("Fallback: selected [id=%d, name=%s] with %d scan budget remaining",
                             server.getId(), server.getName(), remainingFallbackBudget.get());
@@ -1506,7 +1504,11 @@ public class FptnService extends VpnService {
                     connectWithRemainingAttempts(server, sniHostname, loginResult.getAccessToken(), ticket);
                     return;
                 } catch (PVNClientException scanException) {
-                    if (!tuns.live(ticket)) return;
+                    if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+                    if (scanException.errorCode == ErrorCode.SERVER_LIST_NULL_OR_EMPTY) {
+                        disconnect(ticket, scanException);
+                        return;
+                    }
                     int remaining = remainingFallbackBudget.addAndGet(-1);
                     XLog.tag(TAG).e("Fallback: scan failed [%s], remaining budget=%d — retrying after %ds",
                             scanException.getMessage(), remaining, delayBetweenAttempts);

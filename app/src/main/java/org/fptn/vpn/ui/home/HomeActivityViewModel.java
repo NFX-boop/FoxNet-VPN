@@ -41,6 +41,7 @@ import com.foxnet.app.services.vpn.FptnService;
 import com.foxnet.app.services.vpn.FptnServiceState;
 
 import com.foxnet.app.utils.NetworkUtils;
+import com.foxnet.app.utils.SharedPrefUtils;
 import com.foxnet.app.utils.TimeUtils;
 import com.foxnet.app.exception.ErrorCode;
 import com.foxnet.app.exception.PVNClientException;
@@ -303,9 +304,17 @@ public class HomeActivityViewModel extends AndroidViewModel {
         });
     }
 
+    public boolean isKillSwitchActivationFailure(PVNClientException exception) {
+        return exception != null && exception.errorCode == ErrorCode.VPN_INTERFACE_ERROR
+                && getApplication().getString(R.string.kill_switch_activation_failed).equals(exception.errorMessage)
+                && SharedPrefUtils.getKillSwitchEnabled(getApplication());
+    }
+
     private void handlePVNClientException(PVNClientException exception) {
         ErrorCode errorCode = exception.errorCode;
-        if (errorCode != ErrorCode.UNKNOWN_ERROR) {
+        if (isKillSwitchActivationFailure(exception)) {
+            statusTextLiveData.postValue(getApplication().getString(R.string.kill_switch_activation_failed));
+        } else if (errorCode != ErrorCode.UNKNOWN_ERROR) {
             String msg = getStringResourceByName(getApplication(), errorCode.getValue());
             XLog.tag(TAG).e("VPN error [code=%s]: %s", errorCode, msg);
             statusTextLiveData.postValue(msg);
@@ -359,6 +368,12 @@ public class HomeActivityViewModel extends AndroidViewModel {
         service.getRawSpeedBpsLiveData().observeForever(rawSpeedBpsObserver);
 
         serviceServiceStateObserver = serverState -> {
+            // A rebind after stopSelf can deliver a new service's empty initial value.
+            // Keep the received warning until a real state (including STOP/revoke) replaces it.
+            if (serverState == FptnServiceState.INITIAL) {
+                FptnServiceState previous = serviceStateMutableLiveData.getValue();
+                if (previous != null && isKillSwitchActivationFailure(previous.getException())) return;
+            }
             serviceStateMutableLiveData.postValue(serverState);
 
             Optional.ofNullable(serverState).map(FptnServiceState::getConnectionState)
