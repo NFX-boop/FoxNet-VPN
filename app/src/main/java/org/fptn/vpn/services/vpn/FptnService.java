@@ -102,6 +102,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -124,6 +125,7 @@ public class FptnService extends VpnService {
     public static final String FPTN_SERVICE_POWER_LOCK = "FptnService::POWER_LOCK";
 
     public static final String DISCONNECT_REASON_SYSTEM_REVOKED = "reason:system_revoked";
+    static final String DISCONNECT_REASON_IO_ERROR = "reason:io_error";
     public static final String DISCONNECT_REASON_CLOSED_UNEXPECTEDLY = "reason:closed_unexpectedly";
     public static final String DISCONNECT_REASON_UNEXPECTED_ERROR = "reason:unexpected_error";
 
@@ -320,8 +322,17 @@ public class FptnService extends VpnService {
     // Separate from the TUN monitor. Serialize cancellation with the final handoff only.
     private final Object publication = new Object();
 
-    private Session cancelSession(boolean destroy) {
+    // Guarded by publication. Ticket.published precedes notification and LiveData delivery.
+    private Ticket deliveredDisconnect;
+
+    private Session cancelSession(boolean destroy, String reason) {
         synchronized (publication) {
+            Ticket last = tuns.current;
+            if (!destroy) {
+                // Keep the first accepted stop. A published hold still needs explicit release.
+                if (last.session.cancelled || last == deliveredDisconnect) return null;
+                pendingStopReason = reason;
+            }
             return tuns.cancel(destroy);
         }
     }
@@ -374,7 +385,7 @@ public class FptnService extends VpnService {
     private boolean networkCallbackRemovalPending;
     private boolean networkCallbackClosed;
     private ConnectivityManager connectivityManager;
-    private volatile String pendingRevokeReason = null;
+    private volatile String pendingStopReason = null;
 
     @Getter
     private final MutableLiveData<FptnServiceState> serviceStateMutableLiveData = new MutableLiveData<>(FptnServiceState.INITIAL);
@@ -466,8 +477,8 @@ public class FptnService extends VpnService {
                 || ticket.owner != senderConnectionId || ticket.session.cancelled) {
             return;
         }
-        XLog.tag(TAG).w("DISCONNECT REASON: silent disconnect requested [connectionId=%d] — TUN gone or foreign VPN detected", senderConnectionId);
-        executorService.submit(() -> disconnect(ticket, null, getString(R.string.disconnect_reason_vpn_conflict),
+        XLog.tag(TAG).w("TUN unavailable [connectionId=%d] — checking ownership", senderConnectionId);
+        submitTask(() -> disconnect(ticket, null, getString(R.string.disconnect_reason_vpn_conflict),
                 null, () -> tuns.selected == observed));
     }
 
@@ -660,15 +671,14 @@ public class FptnService extends VpnService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // service restarted by OS (e.g. TECNO/OEM aggressive process management)
+        // A system restart says nothing about why the previous process ended.
         if (intent == null) {
+            if (tuns.current.session.cancelled) return START_NOT_STICKY;
             Ticket ticket = tuns.begin(false, false);
             if (ticket == null) return START_NOT_STICKY;
             XLog.tag(TAG).w("Received null intent — service restarted by system; reconnecting");
             startForegroundWithNotification(getString(R.string.connecting));
-            // This IS a reconnection (the OS killed us mid-session): recover through the
-            // restore cycle instead of dying on the first failed scan — the network is often
-            // not usable yet right after a process kill.
+            // Recover a sticky start through the existing restore cycle.
             restoringSession = true;
             coldConnectAttempt = false;
             // Fresh process: the episode budget field is still 0 — fund the recovery episode,
@@ -686,8 +696,8 @@ public class FptnService extends VpnService {
         if (ACTION_CONNECT.equals(intent.getAction()) && acceptConnect) {
             Ticket ticket = tuns.begin(currentState == ConnectionState.BLOCKED,
                     SharedPrefUtils.getKillSwitchEnabled(this));
-            if (ticket == null) return START_STICKY;
-            pendingRevokeReason = null;
+            if (ticket == null) return tuns.current.session.cancelled ? START_NOT_STICKY : START_STICKY;
+            pendingStopReason = null;
             restoringSession = false;
             restoreRetryCount.set(0);
             restoreHandler.removeCallbacksAndMessages(null);
@@ -710,8 +720,9 @@ public class FptnService extends VpnService {
             startConnectionAttempt(intent.getIntExtra(SELECTED_SERVER, SELECTED_SERVER_ID_AUTO), ticket);
 
         } else if (ACTION_DISCONNECT.equals(intent.getAction()) && (isActiveState || !tuns.current.terminal)) {
-            Session stop = cancelSession(false);
-            XLog.tag(TAG).i("User-initiated disconnect");
+            Session stop = cancelSession(false, ACTION_DISCONNECT);
+            if (stop == null) return START_NOT_STICKY;
+            XLog.tag(TAG).i("DISCONNECT command accepted");
 
             Future<?> pending = submittedConnectionAttempt;
             if (pending != null && !pending.isDone()) {
@@ -720,14 +731,25 @@ public class FptnService extends VpnService {
                 XLog.tag(TAG).i("Canceled connection attempt");
             }
 
-            executorService.submit(() -> disconnect(null, null, null, stop));
+            submitTask(() -> disconnect(null, null, ACTION_DISCONNECT, stop));
         } else if (ACTION_CONNECT.equals(intent.getAction())) {
             XLog.tag(TAG).w("Ignoring CONNECT — already in state [%s]", currentState);
         } else if (ACTION_DISCONNECT.equals(intent.getAction())) {
             XLog.tag(TAG).w("Ignoring DISCONNECT — service not active [%s]", currentState);
         }
 
-        return START_STICKY;
+        // STOP must not renew a sticky start while asynchronous cleanup is pending.
+        return ACTION_DISCONNECT.equals(intent.getAction()) || tuns.current.session.cancelled
+                ? START_NOT_STICKY : START_STICKY;
+    }
+
+    private Future<?> submitTask(Runnable task) {
+        try {
+            return executorService.submit(task);
+        } catch (RejectedExecutionException closed) {
+            if (!executorService.isShutdown()) throw closed;
+            return null; // A late producer raced onDestroy.
+        }
     }
 
     private void setSelectedServer(Integer serverId) throws ExecutionException, InterruptedException {
@@ -744,17 +766,18 @@ public class FptnService extends VpnService {
 
     @Override
     public void onRevoke() {
-        Session stop = cancelSession(false);
-        XLog.tag(TAG).i("VPN permission revoked — another VPN took over, disconnecting");
-        pendingRevokeReason = getString(R.string.disconnect_reason_vpn_revoked);
+        String revoked = getString(R.string.disconnect_reason_vpn_revoked);
+        Session stop = cancelSession(false, revoked);
+        if (stop == null) return;
+        XLog.tag(TAG).i("VPN permission revoked, disconnecting");
         Future<?> pending = submittedConnectionAttempt;
         if (pending != null) pending.cancel(true);
-        executorService.submit(() -> disconnect(null, null, pendingRevokeReason, stop));
+        submitTask(() -> disconnect(null, null, revoked, stop));
     }
 
     @Override
     public void onDestroy() {
-        Session stop = cancelSession(true);
+        Session stop = cancelSession(true, null);
         closeNetworkCallback();
         XLog.tag(TAG).i("Service destroyed [state=%s]", serviceStateMutableLiveData.getValue().getConnectionState());
 
@@ -763,21 +786,26 @@ public class FptnService extends VpnService {
         FptnTileService.getServiceStateMutableLiveData().setValue(ConnectionState.DISCONNECTED);
         notifyTileListeningState();
 
-        // If revoked, post disconnect reason to UI synchronously before observer is removed
-        if (pendingRevokeReason != null) {
+        // Preserve a completed disconnect. A queued revoke may still need synchronous delivery.
+        Ticket last = tuns.current;
+        String revoked = resolveDisconnectReason(pendingStopReason);
+        if (revoked != null && last != deliveredDisconnect) {
             serviceStateMutableLiveData.setValue(FptnServiceState.builder()
                     .connectionState(ConnectionState.DISCONNECTED)
-                    .disconnectReason(pendingRevokeReason)
+                    .disconnectReason(revoked)
                     .build());
         }
 
-        disconnect(null, null, pendingRevokeReason, stop);
+        // Only a live attempt needs a terminal decision. Cleanup must not replace its cause.
+        disconnect(null, null, pendingStopReason, stop, () -> !tuns.current.terminal);
         closeBlockingTun();
 
         if (serviceStateObserver != null) {
             serviceStateMutableLiveData.removeObserver(serviceStateObserver);
             serviceStateObserver = null;
         }
+        // Drain already accepted work (including the selected-server reset), without joining main.
+        executorService.shutdown();
     }
 
 
@@ -1130,7 +1158,7 @@ public class FptnService extends VpnService {
 
     private void startConnectionAttempt(int initialServerId, Ticket ticket) {
         if (!tuns.live(ticket)) return;
-        submittedConnectionAttempt = executorService.submit(() -> {
+        submittedConnectionAttempt = submitTask(() -> {
             try {
                 if (!tuns.live(ticket)) return;
                 postState(ticket, FptnServiceState.FAKE_CONNECTING, null, null);
@@ -1440,7 +1468,7 @@ public class FptnService extends VpnService {
     private void queueFallback(Ticket from) {
         Ticket ticket = setActiveConnection(from, null);
         if (tuns.live(ticket)) {
-            submittedConnectionAttempt = executorService.submit(() -> handleFallbackToAllServers(ticket));
+            submittedConnectionAttempt = submitTask(() -> handleFallbackToAllServers(ticket));
         }
     }
 
@@ -1643,6 +1671,8 @@ public class FptnService extends VpnService {
     private String resolveDisconnectReason(String key) {
         if (key == null) return null;
         switch (key) {
+            case ACTION_DISCONNECT: return null;
+            case DISCONNECT_REASON_IO_ERROR: return getString(R.string.disconnect_reason_io_error);
             case DISCONNECT_REASON_SYSTEM_REVOKED:    return getString(R.string.disconnect_reason_system_revoked);
             case DISCONNECT_REASON_CLOSED_UNEXPECTEDLY: return getString(R.string.disconnect_reason_closed_unexpectedly);
             case DISCONNECT_REASON_UNEXPECTED_ERROR:  return getString(R.string.disconnect_reason_unexpected_error);
@@ -1689,13 +1719,15 @@ public class FptnService extends VpnService {
             pendingAttempt.cancel(true);
         }
         String disconnectReason = resolveDisconnectReason(disconnectReasonKey);
-        if (exception == null && disconnectReason == null) {
-            XLog.tag(TAG).w("DISCONNECT REASON: user action");
-        } else if (disconnectReason != null) {
-            XLog.tag(TAG).w("DISCONNECT REASON: %s", disconnectReason);
-        } else {
+        if (exception != null) {
             XLog.tag(TAG).w("DISCONNECT REASON: error [code=%s, message=%s]",
                     exception.errorCode, exception.errorMessage);
+        } else if (disconnectReason != null) {
+            XLog.tag(TAG).w("DISCONNECT REASON: %s", disconnectReason);
+        } else if (stop != null && ACTION_DISCONNECT.equals(disconnectReasonKey)) {
+            XLog.tag(TAG).w("DISCONNECT REASON: explicit STOP");
+        } else {
+            XLog.tag(TAG).w("DISCONNECT REASON: %s", stop != null ? "service destroyed" : "unspecified");
         }
         if (exception != null && coldConnectAttempt && !decision.session.sessionEstablished
                 && ErrorCode.Companion.isServerUnreachable(exception.errorCode)) {
@@ -1716,7 +1748,7 @@ public class FptnService extends VpnService {
         stateHandler.post(() -> publishTerminal(decision, generation, exception, disconnectReason, false));
         if (SharedPrefUtils.getResetSelectedServerEnabled(this)
                 || (SharedPrefUtils.getResetSelectedServerOnExceptionEnabled(this) && exception != null)) {
-            executorService.submit(() -> {
+            submitTask(() -> {
                 try {
                     resetSelectedServer();
 
@@ -1750,7 +1782,7 @@ public class FptnService extends VpnService {
         }
         BooleanSupplier current = () -> tuns.current == decision && decision.session.cancelled == stopped
                 && (!hold || tuns.blocked(decision, generation));
-        if (stopped && pendingRevokeReason != null) reason = pendingRevokeReason;
+        if (stopped && pendingStopReason != null) reason = resolveDisconnectReason(pendingStopReason);
         if (hold) {
             if (!tuns.blocked(decision, generation)) return;
             if (!refresh) {
@@ -1766,7 +1798,10 @@ public class FptnService extends VpnService {
         FptnServiceState state = FptnServiceState.builder()
                 .connectionState(hold ? ConnectionState.BLOCKED : ConnectionState.DISCONNECTED)
                 .exception(visible).disconnectReason(reason).build();
-        deliver(current, () -> serviceStateMutableLiveData.setValue(state));
+        deliver(current, () -> {
+            if (!hold) deliveredDisconnect = decision;
+            serviceStateMutableLiveData.setValue(state);
+        });
         if (!hold && tuns.current == decision && (!refresh || decision.hold)) stopSelf();
     }
 

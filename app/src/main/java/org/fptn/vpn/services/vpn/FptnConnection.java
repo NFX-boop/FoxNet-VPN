@@ -244,26 +244,26 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
             if (!service.tuns.working(service.tuns.current, working)) {
                 throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
             }
-            webSocketClient.startWebSocket();
+            webSocketClient.startWebSocket(this::isCurrentAttempt);
             configureConnectionTimeSpeedScheduler();
 
             byte[] byteBuffer = new byte[MAX_PACKET_SIZE];
             while (!currentThread.isInterrupted() && runTunReadLoop(byteBuffer)) {}
         } catch (PVNClientException e) {
-            XLog.tag(TAG).w("[id=%d] DISCONNECT REASON: VPN client error [code=%s, msg=%s]",
+            XLog.tag(TAG).w("[id=%d] VPN client error [code=%s, msg=%s]",
                     connectionId, e.errorCode, e.errorMessage);
             sendExceptionToService(e);
         } catch (IOException ex) {
-            XLog.tag(TAG).w("[id=%d] DISCONNECT REASON: IO error — VPN likely revoked by system or another app [%s]",
+            XLog.tag(TAG).w("[id=%d] VPN I/O error [%s]",
                     connectionId, ex.getMessage());
-            pendingShutdownReason = FptnService.DISCONNECT_REASON_SYSTEM_REVOKED;
+            pendingShutdownReason = FptnService.DISCONNECT_REASON_IO_ERROR;
         } catch (WebSocketAlreadyShutdownException e) {
-            XLog.tag(TAG).w("[id=%d] DISCONNECT REASON: WebSocket already shut down", connectionId);
+            XLog.tag(TAG).w("[id=%d] WebSocket already shut down", connectionId);
             pendingShutdownReason = FptnService.DISCONNECT_REASON_CLOSED_UNEXPECTEDLY;
         } catch (InterruptedException e) {
-            XLog.tag(TAG).i("[id=%d] DISCONNECT REASON: thread interrupted — explicit disconnect or service stopped", connectionId);
+            XLog.tag(TAG).i("[id=%d] Connection thread interrupted", connectionId);
         } catch (Exception e) {
-            XLog.tag(TAG).e("[id=%d] DISCONNECT REASON: unexpected exception [type=%s, msg=%s, wsStarted=%b]",
+            XLog.tag(TAG).e("[id=%d] Unexpected exception [type=%s, msg=%s, wsStarted=%b]",
                     connectionId, e.getClass().getSimpleName(), e.getMessage(), webSocketClient.isStarted());
             pendingShutdownReason = FptnService.DISCONNECT_REASON_UNEXPECTED_ERROR;
         } finally {
@@ -274,6 +274,11 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                 shutdown();
             }
         }
+    }
+
+    private boolean isCurrentAttempt() {
+        var ticket = service.tuns.current;
+        return !shutdownStarted.get() && ticket.owner == connectionId && service.tuns.live(ticket);
     }
 
     private void setupTun() throws UnknownHostException, PVNClientException {
@@ -621,7 +626,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                 connectionId, reconnectCount.get());
         var generation = working;
         if (generation == null || !isTunInterfaceValid(generation.descriptor)) {
-            XLog.tag(TAG).i("[id=%d] WebSocket opened but TUN is gone — VPN revoked, disconnecting", connectionId);
+            XLog.tag(TAG).i("[id=%d] WebSocket opened with unavailable TUN", connectionId);
             webSocketClient.stopWebSocket();
             service.disconnectSilently(connectionId, generation);
             return;
@@ -711,7 +716,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                     }
                     try {
                         sendConnectionStateToService(ConnectionState.RECONNECTING, currentCount);
-                        webSocketClient.startWebSocket();
+                        webSocketClient.startWebSocket(this::isCurrentAttempt);
                         cancelReconnectTask();
                     } catch (PVNClientException e) {
                         if (e.errorCode == ErrorCode.ACCESS_TOKEN_ERROR) {

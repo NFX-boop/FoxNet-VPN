@@ -36,6 +36,8 @@ import com.foxnet.app.exception.PVNClientException;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.function.BooleanSupplier;
+
 import lombok.Getter;
 
 public class WebSocketClientWrapper {
@@ -59,6 +61,7 @@ public class WebSocketClientWrapper {
     private final ConnectionStrategy connectionStrategy;
 
     private NativeWebSocketClientImpl nativeWebSocketClient;
+    private volatile OnFailureCallback currentFailure;
     private String cachedAccessToken = null;
     private DnsServers cachedDnsServers = null;
 
@@ -117,8 +120,8 @@ public class WebSocketClientWrapper {
         return this.nativeWebSocketClient.getIPv6Address();
     }
 
-    public synchronized void startWebSocket() throws PVNClientException, WebSocketAlreadyShutdownException {
-        if (isShutdown()) {
+    public synchronized void startWebSocket(BooleanSupplier current) throws PVNClientException, WebSocketAlreadyShutdownException {
+        if (isShutdown() || !current.getAsBoolean()) {
             throw new WebSocketAlreadyShutdownException();
         }
         stopWebSocket();
@@ -129,6 +132,17 @@ public class WebSocketClientWrapper {
             XLog.tag(getTag()).d("Re-using cached access token (skipping login)");
         }
 
+        // A successful login may return after cancellation while shutdown waits for this monitor.
+        if (!current.getAsBoolean()) throw new WebSocketAlreadyShutdownException();
+
+        // The native adapter queues failures. Bind each delivery to this socket, even on a retry
+        // that keeps the same service ticket. Never invoke the callback under a new lock.
+        currentFailure = new OnFailureCallback() {
+            @Override
+            public void onFailure() {
+                if (currentFailure == this && current.getAsBoolean()) onFailureCallback.onFailure();
+            }
+        };
         nativeWebSocketClient = new NativeWebSocketClientImpl(
                 serverEntity.getHost(),
                 serverEntity.getPort(),
@@ -138,7 +152,7 @@ public class WebSocketClientWrapper {
                 serverEntity.getMd5ServerFingerprint(),
                 onOpenCallback,
                 onMessageReceivedCallback,
-                onFailureCallback,
+                currentFailure,
                 onSocketOpenedCallback,
                 sniHostName,
                 censorshipStrategy,
@@ -151,6 +165,7 @@ public class WebSocketClientWrapper {
     }
 
     public synchronized void stopWebSocket() {
+        currentFailure = null;
         XLog.tag(getTag()).d("stopWebSocket called [thread=" + Thread.currentThread().getId() + "]");
         if (nativeWebSocketClient != null) {
             if (nativeWebSocketClient.isStarted()) {
