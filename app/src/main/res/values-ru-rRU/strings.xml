@@ -140,6 +140,10 @@
     <string name="background_setup_pin_desc">Безопасность → Ускорение → ⚙ → Закрепление приложений</string>
     <string name="background_setup_done">Продолжить</string>
     <string name="background_setup_later">Позже</string>
+    <string name="battery_reminder_hide">Больше не напоминать</string>
+    <string name="battery_reminder_confirm_title">Продолжить без изменений?</string>
+    <string name="battery_reminder_confirm_text">Оптимизация батареи останется включённой. Android может ограничивать работу FoxNet в фоновом режиме, что иногда приводит к разрыву VPN-соединения.\n\nВы можете отключить это ограничение в любой момент в настройках приложения.\n\nПосле подтверждения FoxNet больше не будет напоминать об этом.</string>
+    <string name="battery_reminder_confirm_ok">ОК</string>
 
     <string name="required_permissions">Необходимые разрешения:</string>
     <string name="denied_text">ОТКЛОНЕНО</string>
@@ -413,8 +417,8 @@
     <string name="updater_permission">Android может запросить разрешение на установку из FoxNet. Вернитесь и снова нажмите «Установить».</string>
     <string name="updater_retry">Повторить</string>
     <string name="updater_manage">Управление обновлениями</string>
-    <string name="updater_skip_hint">Скрыть эту сборку на главном экране. Она останется доступна в разделе «Информация», а новые сборки будут предлагаться как обычно.</string>
-    <string name="updater_skipped_hint">Эта сборка скрыта на главном экране. Её по-прежнему можно скачать в разделе «Информация».</string>
+    <string name="updater_skip_hint">Скрыть эту сборку на главном экране. Её можно будет скачать здесь. О новых версиях FoxNet сообщит как обычно.</string>
+    <string name="updater_skipped_hint">Эта сборка скрыта на главном экране. Её по-прежнему можно скачать и установить здесь.</string>
     <string name="updater_skip">Пропустить обновление %1$s</string>
     <string name="updater_unskip">Вернуть предложение обновления</string>
     <string name="updater_no_skip">Нет обновления для пропуска. Сначала проверьте наличие обновлений.</string>

@@ -77,6 +77,28 @@ public class SharedPrefUtils {
         XLog.tag(TAG).d("Saved " + Constants.BATTERY_OPTIMIZATION_REQUESTED_SHARED_PREF_KEY + " = " + requested);
     }
 
+    private static final String BATTERY_REMINDER_COUNT = "battery_reminder_count";
+    private static final String BATTERY_REMINDER_HIDDEN = "battery_reminder_hidden";
+
+    // Called on main once per eligible dialog. Only the first three impressions need storing.
+    public static boolean recordBatteryReminderShown(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE);
+        int previous = prefs.getInt(BATTERY_REMINDER_COUNT, 0);
+        if (previous >= 3) return true;
+        prefs.edit().putInt(BATTERY_REMINDER_COUNT, previous + 1).apply();
+        return false;
+    }
+
+    public static boolean isBatteryReminderHidden(Context context) {
+        return context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE)
+                .getBoolean(BATTERY_REMINDER_HIDDEN, false);
+    }
+
+    public static void hideBatteryReminder(Context context) {
+        context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE)
+                .edit().putBoolean(BATTERY_REMINDER_HIDDEN, true).apply();
+    }
+
     // Xiaomi "lock in Security" can't be read back from the OS, so we remember once the user has
     // opened it and treat the step as handled from then on.
     public static boolean isXiaomiPinDone(Context context) {

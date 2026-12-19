@@ -168,8 +168,11 @@ fun HomeScreen(
     var visitedPin by remember { mutableStateOf(false) }
     val pinDone = !isXiaomi || visitedPin || SharedPrefUtils.isXiaomiPinDone(context)
 
-    var showBackgroundSetupDialog by remember { mutableStateOf(false) }
-    var connectAfterBackgroundSetup by remember { mutableStateOf(false) }
+    var showBackgroundSetupDialog by rememberSaveable { mutableStateOf(false) }
+    // Restore the warning, but never outlive the in-memory selection that authorised a connect.
+    var pendingSetupServer by remember { mutableStateOf<ServerEntity?>(null) }
+    var pendingPermissionServer by remember { mutableStateOf<ServerEntity?>(null) }
+    var batteryReminderHidden by remember { mutableStateOf(SharedPrefUtils.isBatteryReminderHidden(context)) }
     var notificationPermanentlyDenied by remember { mutableStateOf(false) }
 
     var showTokenReminderDialog by remember { mutableStateOf(false) }
@@ -185,16 +188,25 @@ fun HomeScreen(
     var showShareDialog by remember { mutableStateOf(false) }
     var privacyPrompt by remember { mutableStateOf<AppPrivacyChecker.Prompt?>(null) }
 
-    val needsBackgroundSetup = !notificationsGranted || !batteryGranted
+    val needsBackgroundSetup = !notificationsGranted || (!batteryGranted && !batteryReminderHidden)
     val showPermissionWarning = connectionState == ConnectionState.CONNECTED && needsBackgroundSetup
     val activeState = connectionState.isActiveState
+
+    fun vpnIdleForConnect(): Boolean =
+        connectionState == ConnectionState.DISCONNECTED &&
+            viewModel.serviceStateMutableLiveData.value?.connectionState == ConnectionState.DISCONNECTED &&
+            FptnTileService.getServiceStateMutableLiveData().value?.isActiveState != true
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         Log.i(FOXNET_DIAG_TAG, "VPN_PERMISSION_RESULT resultCode=${result.resultCode}")
+        val requested = pendingPermissionServer
+        pendingPermissionServer = null
         if (result.resultCode == Activity.RESULT_OK) {
-            FptnService.startToConnect(context, selectedServer)
+            if (requested != null && requested === selectedServer && vpnIdleForConnect()) {
+                FptnService.startToConnect(context, requested)
+            }
         } else {
             vpnSetupMessage = R.string.vpn_setup_error_message
         }
@@ -213,9 +225,11 @@ fun HomeScreen(
     }
 
     fun connectVpn() {
+        if (!vpnIdleForConnect()) return
         val intent = VpnService.prepare(context)
         Log.i(FOXNET_DIAG_TAG, "VPN_PREPARE returnedIntent=${intent != null} package=${context.packageName}")
         if (intent != null) {
+            pendingPermissionServer = selectedServer
             vpnPermissionLauncher.launch(intent)
         } else {
             viewModel.serviceStateMutableLiveData.postValue(FptnServiceState.FAKE_CONNECTING)
@@ -236,17 +250,16 @@ fun HomeScreen(
         connectVpn()
     }
 
-    fun continueManualConnect() {
+    fun continueManualConnect(afterSetup: Boolean = false) {
         // The quick-settings tile may have started the VPN while a dialog was open.
-        if (connectionState != ConnectionState.DISCONNECTED ||
-            FptnTileService.getServiceStateMutableLiveData().value?.isActiveState == true) return
+        if (!vpnIdleForConnect()) return
         if (SniCheckerService.getStaticState() == SniCheckerServiceState.ACTIVE) {
             Toast.makeText(context, R.string.cannot_connect_sni_check_active, Toast.LENGTH_SHORT).show()
             onNavigateBypassMethods()
             return
         }
-        if (needsBackgroundSetup) {
-            connectAfterBackgroundSetup = true
+        if (needsBackgroundSetup && !afterSetup) {
+            pendingSetupServer = selectedServer
             visitedPin = false
             showBackgroundSetupDialog = true
             return
@@ -357,6 +370,10 @@ fun HomeScreen(
     }
 
     LaunchedEffect(connectionState) {
+        if (connectionState != ConnectionState.DISCONNECTED) {
+            pendingSetupServer = null
+            pendingPermissionServer = null
+        }
         when (connectionState) {
             ConnectionState.CONNECTED -> showConnectedUi = true
             ConnectionState.DISCONNECTED, ConnectionState.BLOCKED -> showConnectedUi = false
@@ -459,7 +476,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            connectAfterBackgroundSetup = false
+                            pendingSetupServer = null
                             visitedPin = false
                             showBackgroundSetupDialog = true
                         }
@@ -715,9 +732,19 @@ fun HomeScreen(
     }
 
     if (showBackgroundSetupDialog) {
+        // Keep this decision for the lifetime of the displayed dialog, including restoration.
+        var offerSuppression by rememberSaveable { mutableStateOf<Boolean?>(null) }
+        LaunchedEffect(isResumed) {
+            if (isResumed && offerSuppression == null) {
+                offerSuppression = pendingSetupServer != null && notificationsGranted &&
+                    !batteryGranted && !batteryReminderHidden && SharedPrefUtils.recordBatteryReminderShown(context)
+            }
+        }
         BackgroundSetupDialog(
             notificationsGranted = notificationsGranted,
             batteryGranted = batteryGranted,
+            batteryReminderHidden = batteryReminderHidden,
+            offerSuppression = offerSuppression == true,
             pinDone = pinDone,
             isXiaomi = isXiaomi,
             onRequestNotifications = { requestNotifications() },
@@ -730,12 +757,22 @@ fun HomeScreen(
                 SharedPrefUtils.saveXiaomiPinDone(context, true)
                 PermissionsUtils.openMiuiSecurityApp(context)
             },
-            onDismiss = { showBackgroundSetupDialog = false },
-            onDone = {
+            onDismiss = {
+                pendingSetupServer = null
                 showBackgroundSetupDialog = false
-                if (connectAfterBackgroundSetup) {
-                    proceedToVpnConnect()
+            },
+            onDone = done@{ hide ->
+                if (!showBackgroundSetupDialog) return@done
+                val requested = pendingSetupServer
+                pendingSetupServer = null
+                showBackgroundSetupDialog = false
+                if (hide && offerSuppression == true && PermissionsUtils.checkNotificationEnabled(context) &&
+                    !PermissionsUtils.checkBatteryOptimizations(context)
+                ) {
+                    SharedPrefUtils.hideBatteryReminder(context)
+                    batteryReminderHidden = true
                 }
+                if (requested != null && requested === selectedServer) continueManualConnect(afterSetup = true)
             },
         )
     }

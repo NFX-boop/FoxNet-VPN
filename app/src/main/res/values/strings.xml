@@ -150,6 +150,10 @@
     <string name="background_setup_pin_desc">Security → Boost → ⚙ → Locked apps</string>
     <string name="background_setup_done">Continue</string>
     <string name="background_setup_later">Later</string>
+    <string name="battery_reminder_hide">Don’t remind me again</string>
+    <string name="battery_reminder_confirm_title">Continue without changes?</string>
+    <string name="battery_reminder_confirm_text">Battery optimisation will stay on. Android may limit FoxNet’s background activity, which can sometimes interrupt your VPN connection.\n\nYou can turn this restriction off at any time in the app settings.\n\nOnce you confirm, FoxNet will stop showing this reminder.</string>
+    <string name="battery_reminder_confirm_ok">OK</string>
 
     <string name="required_permissions">Required permissions:</string>
     <string name="granted_text">GRANTED</string>
@@ -430,8 +434,8 @@
     <string name="updater_permission">Android may ask you to allow installation from FoxNet. Return here and tap Install again.</string>
     <string name="updater_retry">Retry</string>
     <string name="updater_manage">Update management</string>
-    <string name="updater_skip_hint">Hide this build from the home screen. It remains available in Information; newer builds will be offered normally.</string>
-    <string name="updater_skipped_hint">This build is hidden on the home screen. You can still download it in Information.</string>
+    <string name="updater_skip_hint">Hide this build on the home screen. You can still download it here. Newer builds will be offered as usual.</string>
+    <string name="updater_skipped_hint">This build is hidden on the home screen. You can still download and install it here.</string>
     <string name="updater_skip">Skip update %1$s</string>
     <string name="updater_unskip">Restore update offer</string>
     <string name="updater_no_skip">No update available to skip. Check for updates first.</string>

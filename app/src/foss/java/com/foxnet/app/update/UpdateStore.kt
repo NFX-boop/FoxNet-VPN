@@ -23,11 +23,25 @@ internal sealed interface UpdateState {
     data object CheckFailed : UpdateState
     data class Available(val candidate: UpdateCandidate) : UpdateState
     data class Downloading(val candidate: UpdateCandidate, val percent: Int) : UpdateState
-    data class Ready(val candidate: UpdateCandidate, val file: File, val installing: Boolean = false, val launchFailed: Boolean = false) : UpdateState
+    data class Ready(
+        val candidate: UpdateCandidate,
+        val file: File,
+        val installing: Boolean = false,
+        val launchFailed: Boolean = false,
+        val checkFailed: Boolean = false,
+    ) : UpdateState
     data class Failed(val candidate: UpdateCandidate, val reason: UpdateFailure = UpdateFailure.DOWNLOAD) : UpdateState
 }
 
 internal enum class UpdateFailure { DOWNLOAD, VERIFICATION }
+
+internal fun UpdateState.offer(): UpdateCandidate? = when (this) {
+    is UpdateState.Available -> candidate
+    is UpdateState.Downloading -> candidate
+    is UpdateState.Ready -> candidate
+    is UpdateState.Failed -> candidate
+    else -> null
+}
 
 /** Process-scoped UI state, not a background service. Only explicit user actions download/install. */
 internal object UpdateStore {
@@ -46,16 +60,15 @@ internal object UpdateStore {
         skipped.value = prefs(context).getLong(SKIPPED, 0L)
     }
 
-    fun setSkipped(context: Context, candidate: UpdateCandidate, hide: Boolean) {
-        val available = when (val current = mutable.value) {
-            is UpdateState.Available -> current.candidate
-            is UpdateState.Failed -> current.candidate
-            else -> null
-        }
-        if (available != candidate) return
-        val value = if (hide) candidate.code else 0L
-        prefs(context).edit().putLong(SKIPPED, value).apply()
-        skipped.value = value
+    fun skip(context: Context, candidate: UpdateCandidate) {
+        if (mutable.value.offer() != candidate) return
+        prefs(context).edit().putLong(SKIPPED, candidate.code).apply()
+        skipped.value = candidate.code
+    }
+
+    fun unskip(context: Context) {
+        prefs(context).edit().remove(SKIPPED).apply()
+        skipped.value = 0L
     }
 
     fun autoEnabled(context: Context): Boolean = prefs(context).getBoolean("auto", true)
@@ -64,7 +77,8 @@ internal object UpdateStore {
     // All entry points are called on main; a single in-flight operation is permitted.
     fun check(context: Context, manual: Boolean = false) {
         loadSkipped(context)
-        if (work?.isActive == true || mutable.value is UpdateState.Ready || mutable.value is UpdateState.Downloading) return
+        val ready = mutable.value as? UpdateState.Ready
+        if (work?.isActive == true || ready?.installing == true || mutable.value is UpdateState.Downloading) return
         if (!manual && (BuildConfig.DEBUG || !autoEnabled(context))) return
         val app = context.applicationContext
         val preferences = prefs(app)
@@ -73,7 +87,7 @@ internal object UpdateStore {
         val previous = preferences.getLong("last_attempt", 0)
         val retry = preferences.getLong("retry_until", 0)
         if (now < retry && retry - now <= 86400000L) {
-            if (manual) mutable.value = UpdateState.CheckFailed
+            if (manual) mutable.value = ready?.copy(checkFailed = true) ?: UpdateState.CheckFailed
             return
         }
         val age = now - previous
@@ -95,12 +109,20 @@ internal object UpdateStore {
                     raw to ReleaseCatalog.select(raw, abi, BuildConfig.VERSION_CODE.toLong())
                 }
                 preferences.edit().putString("catalog", json).remove("retry_until").apply()
-                mutable.value = candidate?.let { UpdateState.Available(it) } ?: UpdateState.Current
+                // A verified, skipped download must not mask a later release.
+                mutable.value = when {
+                    candidate == null -> UpdateState.Current
+                    ready != null && ready.candidate.copy(notes = candidate.notes) == candidate ->
+                        ready.copy(candidate = candidate, checkFailed = false)
+                    else -> UpdateState.Available(candidate)
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: UpdateRateLimit) {
                 preferences.edit().putLong("retry_until", System.currentTimeMillis() + e.retryMs).apply()
-                mutable.value = UpdateState.CheckFailed
-            } catch (_: Exception) { mutable.value = UpdateState.CheckFailed }
+                mutable.value = ready?.copy(checkFailed = true) ?: UpdateState.CheckFailed
+            } catch (_: Exception) {
+                mutable.value = ready?.copy(checkFailed = true) ?: UpdateState.CheckFailed
+            }
         }
     }
 

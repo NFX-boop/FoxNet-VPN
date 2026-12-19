@@ -12,18 +12,25 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foxnet.app.R
@@ -103,15 +110,50 @@ fun VpnSetupErrorDialog(messageRes: Int, onOk: () -> Unit, onOpenVpnSettings: ()
 fun BackgroundSetupDialog(
     notificationsGranted: Boolean,
     batteryGranted: Boolean,
+    batteryReminderHidden: Boolean,
+    offerSuppression: Boolean,
     pinDone: Boolean,
     isXiaomi: Boolean,
     onRequestNotifications: () -> Unit,
     onRequestBattery: () -> Unit,
     onOpenPin: () -> Unit,
     onDismiss: () -> Unit,
-    onDone: () -> Unit,
+    onDone: (Boolean) -> Unit,
 ) {
     val maxDialogContentHeight = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
+    val canHide = offerSuppression && notificationsGranted && !batteryGranted && !batteryReminderHidden
+    var checked by rememberSaveable(canHide) { mutableStateOf(false) }
+    var confirming by rememberSaveable(canHide) { mutableStateOf(false) }
+    if (canHide && confirming) {
+        val cancel = {
+            confirming = false
+            checked = false
+        }
+        AlertDialog(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = colorResource(R.color.better_background),
+            tonalElevation = 0.dp,
+            titleContentColor = White,
+            textContentColor = White,
+            onDismissRequest = cancel,
+            title = { Text(stringResource(R.string.battery_reminder_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(R.string.battery_reminder_confirm_text),
+                    modifier = Modifier.heightIn(max = maxDialogContentHeight).verticalScroll(rememberScrollState()),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = cancel) { Text(stringResource(R.string.cancel_button)) }
+            },
+            confirmButton = {
+                TextButton(onClick = { if (confirming) onDone(true) }) {
+                    Text(stringResource(R.string.battery_reminder_confirm_ok))
+                }
+            },
+        )
+        return
+    }
     AlertDialog(
         shape = RoundedCornerShape(24.dp),
         containerColor = colorResource(R.color.better_background),
@@ -142,14 +184,16 @@ fun BackgroundSetupDialog(
                     done = notificationsGranted,
                     onClick = onRequestNotifications,
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                SetupChecklistRow(
-                    icon = R.drawable.eco_battery_24,
-                    title = stringResource(R.string.background_setup_battery_title),
-                    description = stringResource(R.string.background_setup_battery_desc),
-                    done = batteryGranted,
-                    onClick = onRequestBattery,
-                )
+                if (!batteryReminderHidden) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SetupChecklistRow(
+                        icon = R.drawable.eco_battery_24,
+                        title = stringResource(R.string.background_setup_battery_title),
+                        description = stringResource(R.string.background_setup_battery_desc),
+                        done = batteryGranted,
+                        onClick = onRequestBattery,
+                    )
+                }
                 if (isXiaomi) {
                     Spacer(modifier = Modifier.height(8.dp))
                     SetupChecklistRow(
@@ -160,15 +204,29 @@ fun BackgroundSetupDialog(
                         onClick = onOpenPin,
                     )
                 }
+                if (canHide) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().toggleable(
+                            value = checked, role = Role.Checkbox, onValueChange = { checked = it },
+                        ).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = null)
+                        Text(stringResource(R.string.battery_reminder_hide), modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDone, enabled = notificationsGranted && batteryGranted) {
+            TextButton(
+                onClick = { if (canHide && checked) confirming = true else onDone(false) },
+                enabled = notificationsGranted && (batteryGranted || batteryReminderHidden || (canHide && checked)),
+            ) {
                 Text(stringResource(R.string.background_setup_done))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDone) { Text(stringResource(R.string.background_setup_later)) }
+            TextButton(onClick = { onDone(false) }) { Text(stringResource(R.string.background_setup_later)) }
         },
     )
 }

@@ -11,7 +11,4 @@ internal fun HomeUpdateBanner(resumed: Boolean, connectionIdle: Boolean, modifie
 }
 
 @Composable
-internal fun UpdateInfoSection() = Unit
-
-@Composable
 internal fun UpdateManagementSection() = Unit

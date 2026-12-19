@@ -30,7 +30,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foxnet.app.R
-import com.foxnet.app.update.UpdateInfoSection
 import com.foxnet.app.ui.theme.White
 
 /**
@@ -90,7 +89,6 @@ fun ShareDialog(onDismiss: () -> Unit) {
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 16.dp),
                 )
-                UpdateInfoSection()
             }
         },
         confirmButton = {
