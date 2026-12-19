@@ -164,7 +164,11 @@ final class TcpRelay {
             channel.write(toServer);
         }
         toServer.compact();
-        splitter.updateInterest(channel, SelectionKey.OP_READ);
+        int ops = SelectionKey.OP_READ;
+        if (toServer.position() > 0) {
+            ops |= SelectionKey.OP_WRITE;
+        }
+        splitter.updateInterest(channel, ops);
     }
 
     private void readFromServer() throws IOException {

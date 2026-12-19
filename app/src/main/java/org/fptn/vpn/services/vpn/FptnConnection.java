@@ -440,21 +440,39 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         return false;
     }
 
-    private void configurePerAppMode(VpnService.Builder builder) {
-        if (allowedPackages == null) {
+    private void configurePerAppMode(VpnService.Builder builder) throws PVNClientException {
+        boolean onlyAllowed = perAppVpnMode == PerAppVpnMode.ONLY_ALLOWED;
+        boolean denyAll = onlyAllowed && appInfos.isEmpty();
+        // An intentionally empty selection must also cover apps installed since the last TUN.
+        if (allowedPackages == null || denyAll) {
             resolvePerAppLists();
         }
+        int allowedCount = 0;
         for (String packageName : allowedPackages) {
             try {
                 builder.addAllowedApplication(packageName);
+                // Some Builders accept a package name even when it no longer resolves.
+                service.getPackageManager().getApplicationInfo(packageName, 0);
+                allowedCount++;
             } catch (PackageManager.NameNotFoundException e) {
-                XLog.tag(TAG).w("[id=%d] Package not found, skipping [pkg=%s]", connectionId, packageName);
+                XLog.tag(TAG).w("[id=%d] Allowed package unavailable", connectionId);
             }
+        }
+        // Never establish an unrestricted TUN. A complete deny-all snapshot includes this service.
+        if (onlyAllowed && (denyAll
+                ? !disallowedPackages.contains(service.getPackageName())
+                : allowedCount == 0)) {
+            XLog.tag(TAG).w("[id=%d] Cannot apply per-app VPN selection", connectionId);
+            throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
         }
         for (String packageName : disallowedPackages) {
             try {
                 builder.addDisallowedApplication(packageName);
             } catch (PackageManager.NameNotFoundException e) {
+                if (denyAll) {
+                    XLog.tag(TAG).w("[id=%d] Incomplete per-app VPN exclusion list", connectionId);
+                    throw new PVNClientException(ErrorCode.VPN_INTERFACE_ERROR);
+                }
                 XLog.tag(TAG).w("[id=%d] Package not found, skipping [pkg=%s]", connectionId, packageName);
             }
         }
