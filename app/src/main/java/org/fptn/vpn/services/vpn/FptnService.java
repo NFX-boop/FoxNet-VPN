@@ -79,6 +79,7 @@ import com.foxnet.app.utils.NetworkUtils;
 import com.foxnet.app.utils.NetworkUtils.AddressSnapshot;
 import com.foxnet.app.utils.NotificationUtils;
 import com.foxnet.app.utils.RemoteExclusionListSync;
+import com.foxnet.app.utils.FavoriteServer;
 import com.foxnet.app.utils.SharedPrefUtils;
 import com.foxnet.app.ui.perappvpn.AppInfo;
 import com.foxnet.app.services.speedtest.SpeedTestResult;
@@ -1177,7 +1178,13 @@ public class FptnService extends VpnService {
                 int serverId = initialServerId;
                 if (serverId == START_FROM_TILE_AUTO) {
                     XLog.tag(TAG).i("Connect requested from Quick Settings tile");
-                    if (SharedPrefUtils.getResetSelectedServerEnabled(this)) {
+                    String key = FavoriteServer.read(this);
+                    ServerEntity favorite = key == null ? null :
+                            new FavoriteServer(appDatabase.serverDAO().getServerList()).resolve(key);
+                    if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+                    if (favorite != null) {
+                        serverId = favorite.getId();
+                    } else if (SharedPrefUtils.getResetSelectedServerEnabled(this)) {
                         serverId = SELECTED_SERVER_ID_AUTO;
                     } else {
                         ServerEntity server = getSelectedServer();

@@ -396,6 +396,7 @@
     <string name="custom_dns_field_example">For example, 8.8.8.8</string>
     <string name="server_premium_badge">Premium</string>
     <string name="server_selected">Selected server</string>
+    <string name="server_favorite">Preferred server, %1$s</string>
     <string name="server_latency_ms">%1$d ms</string>
     <string name="server_latency_unknown">No latency result</string>
     <string name="reminders_settings_title">Reminders and tips</string>

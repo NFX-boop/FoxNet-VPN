@@ -1,30 +1,97 @@
 package com.foxnet.app.ui.common
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.foxnet.app.R
 import com.foxnet.app.database.entity.ServerEntity
+import com.foxnet.app.utils.FavoriteServer
+
+/** Home owns the scroll range. A popup could flip above the button or cover the navigation. */
+@Composable
+fun HomeServerDropdown(
+    servers: List<ServerEntity>,
+    selected: ServerEntity,
+    onSelect: (ServerEntity) -> Unit,
+    directory: FavoriteServer,
+    favorite: ServerEntity?,
+    onToggleFavorite: (ServerEntity, String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    var expanded by remember(enabled) { mutableStateOf(false) }
+    BackHandler(enabled = enabled && expanded) { expanded = false }
+    Column(modifier) {
+        Box(
+            Modifier.fillMaxWidth()
+                .legacyDrawableBackground(
+                    if (expanded) R.drawable.spinner_background_up else R.drawable.spinner_background_down,
+                )
+                .clickable(enabled = enabled) { expanded = !expanded },
+        ) {
+            ServerRow(server = servers.firstOrNull { it.id == selected.id } ?: selected)
+        }
+        if (enabled && expanded) {
+            val first = remember { BringIntoViewRequester() }
+            var placed by remember { mutableStateOf(false) }
+            if (placed) LaunchedEffect(first) { first.bringIntoView() }
+            Column(
+                Modifier.fillMaxWidth().padding(top = 4.dp)
+                    .clip(RoundedCornerShape(20.dp)).background(Color(0xFF242C39))
+                    .padding(vertical = 4.dp),
+            ) {
+                servers.forEachIndexed { index, server ->
+                    if (index > 0) {
+                        HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Color(0xFF354052))
+                    }
+                    val reveal = if (index == 0) {
+                        Modifier.bringIntoViewRequester(first).onSizeChanged { placed = true }
+                    } else Modifier
+                    val key = directory.keyFor(server)
+                    ServerRow(
+                        server = server,
+                        inMenu = true,
+                        selected = server.id == selected.id,
+                        favorite = favorite?.id == server.id,
+                        onToggleFavorite = key?.let { { onToggleFavorite(server, it) } },
+                        modifier = reveal.fillMaxWidth().clickable {
+                            expanded = false
+                            onSelect(server)
+                        }.padding(horizontal = 12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
 
 /**
  * A dropdown of servers rendered with [ServerRow], styled like the legacy `CustomSpinner`.

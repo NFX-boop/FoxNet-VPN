@@ -5,11 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -18,8 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -65,15 +71,11 @@ fun ServerRow(
     modifier: Modifier = Modifier,
     inMenu: Boolean = false,
     selected: Boolean = false,
+    favorite: Boolean? = null,
+    onToggleFavorite: (() -> Unit)? = null,
 ) {
     val auto = server.IsAuto()
-    Row(
-        modifier = modifier.fillMaxWidth()
-            .heightIn(min = if (inMenu) 48.dp else 44.dp)
-            .padding(start = if (inMenu) 0.dp else 16.dp, end = if (inMenu) 0.dp else 34.dp, top = 3.dp, bottom = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val title: @Composable RowScope.() -> Unit = {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             if (auto) {
                 Image(painterResource(R.drawable.ic_server_language_24), null,
@@ -84,6 +86,8 @@ fun ServerRow(
             }
         }
         ServerNameLabel(server.name.orEmpty(), Modifier.weight(1f))
+    }
+    val details: @Composable RowScope.() -> Unit = {
         if (server.isCensured) {
             Image(painterResource(R.drawable.ic_logo), null,
                 colorFilter = ColorFilter.tint(White), modifier = Modifier.size(20.dp))
@@ -93,7 +97,48 @@ fun ServerRow(
             Text("✓", color = Secondary, fontSize = 15.sp,
                 modifier = Modifier.semantics { contentDescription = description })
         }
+        if (!auto && favorite != null) {
+            val label = stringResource(R.string.server_favorite, server.name.orEmpty())
+            Box(
+                Modifier.size(48.dp)
+                    .toggleable(value = favorite, enabled = onToggleFavorite != null, role = Role.Checkbox,
+                        onValueChange = { onToggleFavorite?.invoke() })
+                    .semantics { contentDescription = label },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(painterResource(R.drawable.ic_server_crown_20), null,
+                    colorFilter = ColorFilter.tint(if (favorite) Secondary else Hint),
+                    modifier = Modifier.size(20.dp))
+            }
+        }
         if (!auto) PingLabel(server.pingMs)
+    }
+    val row = modifier.fillMaxWidth()
+        .heightIn(min = if (inMenu) 48.dp else 44.dp)
+        .padding(start = if (inMenu) 0.dp else 16.dp, end = if (inMenu) 0.dp else 34.dp, top = 3.dp, bottom = 3.dp)
+    val spacing = Arrangement.spacedBy(8.dp)
+    if (favorite == null || auto) {
+        Row(row, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spacing) {
+            title()
+            details()
+        }
+    } else {
+        BoxWithConstraints(row) {
+            if (maxWidth < (160 + 180 * LocalDensity.current.fontScale).dp) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = spacing, content = title)
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = spacing, content = details)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = spacing) {
+                    title()
+                    details()
+                }
+            }
+        }
     }
 }
 

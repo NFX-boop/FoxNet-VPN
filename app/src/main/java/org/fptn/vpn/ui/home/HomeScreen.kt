@@ -80,13 +80,14 @@ import com.foxnet.app.services.tile.FptnTileService
 import com.foxnet.app.services.vpn.FptnService
 import com.foxnet.app.services.vpn.FptnServiceState
 import com.foxnet.app.ui.common.BottomNavBar
-import com.foxnet.app.ui.common.ServerDropdown
+import com.foxnet.app.ui.common.HomeServerDropdown
 import com.foxnet.app.ui.common.ServerNameLabel
 import com.foxnet.app.ui.common.ShareDialog
 import com.foxnet.app.ui.common.findActivity
 import com.foxnet.app.ui.common.legacyDrawableBackground
 import com.foxnet.app.ui.theme.Secondary
 import com.foxnet.app.ui.theme.White
+import com.foxnet.app.utils.FavoriteServer
 import com.foxnet.app.utils.PermissionsUtils
 import com.foxnet.app.utils.SharedPrefUtils
 import com.foxnet.app.exception.ErrorCode
@@ -152,6 +153,10 @@ fun HomeScreen(
     val speedSample by viewModel.speedSampleLiveData.observeAsState(null)
 
     var selectedServer by remember { mutableStateOf(ServerEntity.AUTO) }
+    var explicitAuto by remember { mutableStateOf(false) }
+    var favoriteKey by remember { mutableStateOf<String?>(FavoriteServer.read(context)) }
+    val directory = remember(serverEntities) { FavoriteServer(serverEntities) }
+    val favoriteServer = directory.resolve(favoriteKey)
     var serverSelectionInitialized by remember { mutableStateOf(false) }
     // Sticky "are we showing the connected layout" flag: flips on CONNECTED/DISCONNECTED/BLOCKED,
     // left untouched on transitional states (CONNECTING, RECONNECTING, ...) — mirrors the legacy
@@ -389,8 +394,14 @@ fun HomeScreen(
     LaunchedEffect(connectionState, serverEntities) {
         val enteringDisconnected = connectionState == ConnectionState.DISCONNECTED &&
             previousConnectionState != ConnectionState.DISCONNECTED
-        if (serverEntities.isNotEmpty() && (enteringDisconnected || !serverSelectionInitialized)) {
-            selectedServer = if (SharedPrefUtils.getResetSelectedServerEnabled(context)) {
+        val removed = favoriteKey != null && connectionState == ConnectionState.DISCONNECTED &&
+            !selectedServer.IsAuto() && serverEntities.none { it.id == selectedServer.id }
+        // A returning favorite may replace an automatic placeholder, never a user's Auto pick.
+        val restoreFavorite = connectionState == ConnectionState.DISCONNECTED &&
+            favoriteServer != null && selectedServer.IsAuto() && !explicitAuto
+        if (serverEntities.isNotEmpty() && (enteringDisconnected || !serverSelectionInitialized || removed || restoreFavorite)) {
+            explicitAuto = false
+            selectedServer = favoriteServer ?: if (SharedPrefUtils.getResetSelectedServerEnabled(context)) {
                 serverEntities[0]
             } else {
                 serverEntities.firstOrNull { it.isSelected } ?: serverEntities[0]
@@ -598,10 +609,20 @@ fun HomeScreen(
                             }
                         }
                     } else {
-                        ServerDropdown(
+                        HomeServerDropdown(
                             servers = serverEntities,
                             selected = selectedServer,
-                            onSelect = { selectedServer = it },
+                            onSelect = {
+                                selectedServer = it
+                                explicitAuto = it.IsAuto()
+                            },
+                            directory = directory,
+                            favorite = favoriteServer,
+                            onToggleFavorite = { server, key ->
+                                favoriteKey = if (key == favoriteKey) null else key
+                                FavoriteServer.save(context, favoriteKey)
+                                if (favoriteKey != null) selectedServer = server
+                            },
                             enabled = !activeState,
                             modifier = Modifier
                                 .fillMaxWidth()
