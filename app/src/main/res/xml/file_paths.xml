@@ -6,4 +6,5 @@
     <files-path
         name="logs"
         path="logs2/" />
+    <cache-path name="diagnostics" path="diagnostics/" />
 </paths>

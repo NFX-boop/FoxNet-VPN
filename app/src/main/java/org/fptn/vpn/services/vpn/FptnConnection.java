@@ -55,6 +55,8 @@ import com.foxnet.app.services.websocket.WebSocketAlreadyShutdownException;
 import com.foxnet.app.services.websocket.WebSocketClientWrapper;
 import com.foxnet.app.utils.DataRateCalculator;
 import com.foxnet.app.utils.NetworkUtils;
+import com.foxnet.app.utils.NetDiag;
+import android.os.SystemClock;
 import com.foxnet.app.utils.IPUtils;
 import com.foxnet.app.ui.perappvpn.AppInfo;
 import com.foxnet.app.exception.ErrorCode;
@@ -109,6 +111,14 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
 
     @Getter
     private final int connectionId;
+    private final long createdMs = SystemClock.elapsedRealtime();
+    private final AtomicLong openedMs = new AtomicLong();
+    private volatile long lastInboundMs;
+    private int shortSessions;
+    // Accessed only from the existing 1 s speed scheduler.
+    private long sampleAtMs;
+    private long sampleDown;
+    private long sampleUp;
     private final FptnService service;
 
     @Getter
@@ -221,8 +231,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
 
     @Override
     public void run() {
-        XLog.tag(TAG).i("Connection started [id=%d, server=%s, thread=%d]",
-                connectionId, serverEntity.getServerInfo(), Thread.currentThread().getId());
+        NetDiag.info("session_start connection=%d node=%d", connectionId, serverEntity.getId());
         try {
             if (shutdownStarted.get()) return;
             sendConnectionStateToService(ConnectionState.CONNECTING);
@@ -328,6 +337,9 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
             ledger.releaseReplacedBlocker(before);
             releaseTun(oldStream, previous);
         }
+        NetDiag.info("tun_ready connection=%d node=%d elapsedMs=%d customDns=%b",
+                connectionId, serverEntity.getId(), SystemClock.elapsedRealtime() - createdMs,
+                customDnsIpv4 != null && !customDnsIpv4.isEmpty());
         XLog.tag(TAG).i("[id=%d] TUN interface established", connectionId);
     }
 
@@ -551,7 +563,20 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     private void configureConnectionTimeSpeedScheduler() {
         try {
             connectionTime = Instant.now();
+            sampleAtMs = SystemClock.elapsedRealtime();
             scheduler.scheduleWithFixedDelay(() -> {
+                long now = SystemClock.elapsedRealtime();
+                if (now - sampleAtMs >= 15000) {
+                    long down = totalDownloadBytes.get();
+                    long up = totalUploadBytes.get();
+                    long last = lastInboundMs;
+                    NetDiag.info("traffic connection=%d node=%d windowMs=%d tunIn=%d tunOut=%d lastRxAgoMs=%d open=%b",
+                            connectionId, serverEntity.getId(), now - sampleAtMs, down - sampleDown, up - sampleUp,
+                            last == 0 ? -1 : Math.max(0, now - last), openedMs.get() != 0);
+                    sampleAtMs = now;
+                    sampleDown = down;
+                    sampleUp = up;
+                }
                 String downloadSpeed = downloadRate.getFormatString();
                 String uploadSpeed = uploadRate.getFormatString();
                 long durationInSeconds = (int) Duration.between(connectionTime, Instant.now()).getSeconds();
@@ -579,7 +604,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
 
         // Custom DNS (added first so it takes priority)
         if (customDnsIpv4 != null && !customDnsIpv4.isEmpty()) {
-            XLog.tag(TAG).i("[id=%d] Custom DNS configured [ipv4=%s]", connectionId, customDnsIpv4);
+            XLog.tag(TAG).i("[id=%d] Custom DNS configured", connectionId);
             builder.addDnsServer(customDnsIpv4);
             builder.addRoute(customDnsIpv4, IP_V4_PREFIX_LENGTH);
         }
@@ -650,6 +675,10 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
             return;
         }
         if (!service.tuns.working(service.tuns.current, generation)) return;
+        long opened = SystemClock.elapsedRealtime();
+        openedMs.set(opened);
+        NetDiag.info("ws_open connection=%d node=%d retry=%d sessionMs=%d", connectionId,
+                serverEntity.getId(), reconnectCount.get(), opened - createdMs);
         reconnectCount.set(0);
         connectedOnce = true;
         if (!currentThread.isInterrupted()) {
@@ -681,6 +710,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
             // Counted once per batch: both are hot on the receive path.
             downloadRate.update(written);
             totalDownloadBytes.addAndGet(written);
+            if (written > 0) lastInboundMs = SystemClock.elapsedRealtime();
         } catch (Exception e) {
             XLog.tag(TAG).w("[id=%d] Failed to write packet batch to TUN after %d bytes: %s",
                     connectionId, written, e.getMessage());
@@ -691,6 +721,14 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     public void onConnectionFailure() {
         var generation = working;
         boolean tunValid = generation != null && isTunInterfaceValid(generation.descriptor);
+        long now = SystemClock.elapsedRealtime();
+        long opened = openedMs.getAndSet(0);
+        long alive = opened == 0 ? -1 : Math.max(0, now - opened);
+        if (alive >= 0) shortSessions = alive <= 30000 ? shortSessions + 1 : 0;
+        long last = lastInboundMs;
+        NetDiag.info("ws_failed connection=%d node=%d openMs=%d shortStreak=%d lastRxAgoMs=%d tunValid=%b retry=%d %s",
+                connectionId, serverEntity.getId(), alive, shortSessions, last == 0 ? -1 : Math.max(0, now - last),
+                tunValid, reconnectCount.get(), NetDiag.network(connectivityManager));
         XLog.tag(TAG).w("[id=%d] Connection failure detected [wsStarted=%b, tunValid=%b, reconnectActive=%b]",
                 connectionId,
                 webSocketClient.isStarted(),
@@ -723,6 +761,8 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                     return;
                 }
                 int currentCount = reconnectCount.incrementAndGet();
+                NetDiag.info("retry connection=%d node=%d attempt=%d max=%d threshold=%d",
+                        connectionId, serverEntity.getId(), currentCount, maxReconnectCount, fallbackThreshold);
                 XLog.tag(TAG).i("[id=%d] Reconnecting [attempt %d/%d]", connectionId, currentCount, maxReconnectCount);
                 if (!currentThread.isInterrupted() && isTunInterfaceValid(workingDescriptor()) && currentCount <= maxReconnectCount) {
                     if (fallbackThreshold > 0 && currentCount >= fallbackThreshold) {

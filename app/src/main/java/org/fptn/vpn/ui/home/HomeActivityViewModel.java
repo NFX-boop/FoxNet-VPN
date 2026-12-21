@@ -41,6 +41,8 @@ import com.foxnet.app.services.vpn.FptnService;
 import com.foxnet.app.services.vpn.FptnServiceState;
 
 import com.foxnet.app.utils.NetworkUtils;
+import com.foxnet.app.utils.NetDiag;
+import com.foxnet.app.utils.PingSession;
 import com.foxnet.app.utils.SharedPrefUtils;
 import com.foxnet.app.utils.TimeUtils;
 import com.foxnet.app.exception.ErrorCode;
@@ -137,9 +139,9 @@ public class HomeActivityViewModel extends AndroidViewModel {
     public static volatile List<ServerEntity> lastPingedServers = null;
     private final ConnectivityManager connectivityManager;
     private final ExecutorService pingExecutorService = Executors.newSingleThreadExecutor();
-    private volatile boolean isPingCheckingActive = false;
+    private PingSession pingSession;
     public static final int PING_DELAY_MILLIS = 1000;
-    public static final int BATCH_SIZE = 8;
+    public static final int BATCH_SIZE = 4;
     private static final long PING_CYCLE_INTERVAL_MILLIS = 5 * 60 * 1000L;
     private volatile long lastPingCycleTime = 0L;
 
@@ -181,106 +183,87 @@ public class HomeActivityViewModel extends AndroidViewModel {
         serviceStateMutableLiveData.observeForever(serviceStateObserver);
     }
 
-    public void startCheckingPing() {
-        // Prevent multiple loops from starting
-        if (isPingCheckingActive) return;
-        isPingCheckingActive = true;
-
-        XLog.tag(TAG).i("Ping check loop started");
-
+    public synchronized void startCheckingPing() {
+        if (pingSession != null && pingSession.live()) return;
+        PingSession session = PingSession.begin();
+        pingSession = session;
         pingExecutorService.submit(() -> {
-            while (isPingCheckingActive) {
-                List<ServerEntity> servers = serverDtoListLiveData.getValue();
-                if (servers == null || servers.isEmpty()) {
-                    try {
+            try {
+                while (session.live()) {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    List<ServerEntity> servers = serverDtoListLiveData.getValue();
+                    if (servers == null || servers.isEmpty() ||
+                            (lastPingCycleTime != 0 && now - lastPingCycleTime < PING_CYCLE_INTERVAL_MILLIS)) {
                         Thread.sleep(PING_DELAY_MILLIS);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        isPingCheckingActive = false;
+                        continue;
                     }
-                    continue;
-                }
-
-                long now = System.currentTimeMillis();
-                if (lastPingCycleTime != 0 && now - lastPingCycleTime < PING_CYCLE_INTERVAL_MILLIS) {
-                    try {
-                        Thread.sleep(PING_DELAY_MILLIS);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        isPingCheckingActive = false;
-                    }
-                    continue;
-                }
-                lastPingCycleTime = now;
-
-                XLog.tag(TAG).d("Ping cycle triggered [servers=%d]", servers.size());
-
-                // Check is internet connection available
-                if (NetworkUtils.isOnline(connectivityManager)) {
-                    // Filter out AUTO and create a working list to avoid concurrent modification issues
+                    // Give a foreground connect (including a retry) priority over display-only pings.
+                    Thread.sleep(800);
+                    if (!session.live()) return;
+                    if (servers != serverDtoListLiveData.getValue()) continue;
                     List<ServerEntity> targets = new ArrayList<>();
-                    for (ServerEntity s : servers) {
-                        if (s != ServerEntity.AUTO) {
-                            targets.add(s);
-                        }
-                    }
-
-                    // Process in batches
-                    for (int i = 0; i < targets.size(); i += BATCH_SIZE) {
-                        // Calculate the end of the current batch
-                        int end = Math.min(i + BATCH_SIZE, targets.size());
-                        List<ServerEntity> batch = targets.subList(i, end);
-
-                        // Use a temporary executor for the current batch
-                        ExecutorService batchPingExecutor = Executors.newFixedThreadPool(batch.size());
-                        try {
-                            List<CompletableFuture<Void>> futures = new ArrayList<>();
-
-                            for (ServerEntity server : batch) {
-                                futures.add(CompletableFuture.runAsync(() -> {
-                                    long startTime = System.currentTimeMillis();
-                                    try (Socket socket = new Socket()) {
-                                        // Connect with a timeout
-                                        socket.connect(new InetSocketAddress(server.getHost(), server.getPort()), 5000);
-                                        server.setPingMs(System.currentTimeMillis() - startTime);
-
-                                        XLog.tag(TAG).d("Ping result [server=%s, ms=%d]", server.getServerInfo(), server.getPingMs());
-                                    } catch (IOException e) {
-                                        server.setPingMs(-1);
-                                    }
-                                }, batchPingExecutor));
-                            }
-
-                            // Wait for the current batch to finish before starting the next
-                            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-                        } finally {
-                            batchPingExecutor.shutdown();
-                        }
-
-                        // Update the UI with new ping values
-                        lastPingedServers = servers;
-                        serverDtoListLiveData.postValue(servers);
-
-                        // Wait before take nest batch
-                        try {
-                            Thread.sleep(PING_DELAY_MILLIS);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            isPingCheckingActive = false;
-                        }
-                    }
-                } else {
-                    XLog.tag(TAG).w("No active internet connection — skipping ping cycle");
                     for (ServerEntity server : servers) {
-                        server.setPingMs(-1);
+                        if (server != ServerEntity.AUTO) targets.add(server);
                     }
+                    if (targets.isEmpty() || !NetworkUtils.isOnline(connectivityManager)) {
+                        Thread.sleep(PING_DELAY_MILLIS);
+                        continue;
+                    }
+                    NetDiag.info("ping_start nodes=%d %s", targets.size(), NetDiag.network(connectivityManager));
+                    ExecutorService workers = Executors.newFixedThreadPool(BATCH_SIZE);
+                    try {
+                        List<CompletableFuture<Void>> jobs = new ArrayList<>();
+                        for (ServerEntity server : targets) {
+                            if (!session.live()) break;
+                            jobs.add(CompletableFuture.runAsync(() -> ping(server, session), workers));
+                        }
+                        CompletableFuture.allOf(jobs.toArray(new CompletableFuture[0])).join();
+                    } finally {
+                        workers.shutdownNow();
+                    }
+                    if (!session.live()) return;
+                    if (servers != serverDtoListLiveData.getValue()) continue;
+                    lastPingCycleTime = android.os.SystemClock.elapsedRealtime();
+                    lastPingedServers = servers;
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        if (session.live() && servers == serverDtoListLiveData.getValue()) {
+                            serverDtoListLiveData.setValue(servers);
+                        }
+                    });
                 }
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            } finally {
+                session.stop();
             }
         });
     }
 
-    public void stopCheckingPing() {
-        isPingCheckingActive = false;
+    private void ping(ServerEntity server, PingSession session) {
+        if (!session.live()) return;
+        long started = android.os.SystemClock.elapsedRealtime();
+        Socket socket = new Socket();
+        if (!session.track(socket)) {
+            try { socket.close(); } catch (IOException ignored) { }
+            return;
+        }
+        String outcome = "ok";
+        try (Socket tracked = socket) {
+            tracked.connect(new InetSocketAddress(server.getHost(), server.getPort()), 5000);
+        } catch (IOException | RuntimeException error) {
+            outcome = error.getClass().getSimpleName();
+        } finally {
+            session.forget(socket);
+        }
+        long ms = android.os.SystemClock.elapsedRealtime() - started;
+        boolean active = session.live();
+        if (active) server.setPingMs("ok".equals(outcome) ? ms : -1);
+        NetDiag.info("ping_result node=%d ms=%d result=%s", server.getId(), ms, active ? outcome : "cancelled");
+    }
+
+    public synchronized void stopCheckingPing() {
+        if (pingSession != null) pingSession.stop();
+        pingSession = null;
     }
 
     public void refreshServerListFromDB() {
@@ -334,7 +317,8 @@ public class HomeActivityViewModel extends AndroidViewModel {
         serviceStateMutableLiveData.removeObserver(serviceStateObserver);
         unsubscribe();
         executorService.shutdown();
-        pingExecutorService.shutdown();
+        stopCheckingPing();
+        pingExecutorService.shutdownNow();
     }
 
     public void subscribeService(FptnService service) {

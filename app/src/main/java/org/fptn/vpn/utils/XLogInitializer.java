@@ -26,8 +26,10 @@ import com.elvishew.xlog.LogConfiguration;
 import com.elvishew.xlog.XLog;
 import com.elvishew.xlog.flattener.PatternFlattener;
 import com.elvishew.xlog.printer.AndroidPrinter;
+import com.elvishew.xlog.printer.Printer;
+import com.foxnet.app.BuildConfig;
 import com.elvishew.xlog.printer.file.FilePrinter;
-import com.elvishew.xlog.printer.file.backup.FileSizeBackupStrategy2;
+import com.elvishew.xlog.printer.file.backup.NeverBackupStrategy;
 import com.elvishew.xlog.printer.file.clean.FileLastModifiedCleanStrategy;
 import com.elvishew.xlog.printer.file.naming.FileNameGenerator;
 
@@ -55,7 +57,7 @@ public final class XLogInitializer {
         }
         String logPath = logDir.getAbsolutePath() + File.separator;
 
-        PatternFlattener flattener = new PatternFlattener("{d yyyy-MM-dd HH:mm:ss}|{l}|{t}|{m}");
+        PatternFlattener flattener = new PatternFlattener("{d yyyy-MM-dd HH:mm:ss.SSS}|{l}|{t}|{m}");
 
         AppLogLevel level = SharedPrefUtils.getLogLevel(context);
         LogConfiguration config = new LogConfiguration.Builder()
@@ -65,11 +67,29 @@ public final class XLogInitializer {
 
         FilePrinter filePrinter = new FilePrinter.Builder(logPath)
                 .fileNameGenerator(new DateLogFileNameGenerator())
-                .backupStrategy(new FileSizeBackupStrategy2(512 * 1024, 10))
-                .cleanStrategy(new FileLastModifiedCleanStrategy(60 * 60 * 1000L))
+                .backupStrategy(new NeverBackupStrategy())
+                .cleanStrategy(new FileLastModifiedCleanStrategy(7L * 24 * 60 * 60 * 1000))
                 .flattener(flattener)
                 .build();
-        XLog.init(config, filePrinter, new AndroidPrinter());
+        AndroidPrinter androidPrinter = new AndroidPrinter();
+        Printer privatePrinter = (priority, tag, message) -> {
+            // Keep lists, destination addresses, hostnames and application IDs out of retained logs.
+            if (message == null || "SharedPrefUtils".equals(tag) || "TokenUtils".equals(tag)) return;
+            if ("DomainBlocker".equals(tag) && message.startsWith("Blocked ")) return;
+            if ("Splitter".equals(tag) && (message.contains("address=") || message.contains("ignoring "))) return;
+            if ("TcpRelay".equals(tag) || "UdpRelay".equals(tag)) {
+                if (priority < com.elvishew.xlog.LogLevel.WARN) return;
+                message = "Relay error";
+            }
+            if (message.contains("[pkg=")) return;
+            // Do not let untrusted multi-line text manufacture diagnostic records.
+            String single = message.replace('\n', ' ').replace('\r', ' ');
+            filePrinter.println(priority, tag, single);
+            androidPrinter.println(priority, tag, single);
+        };
+        XLog.init(config, privatePrinter);
+        NetDiag.info("app build=%d sdk=%d level=%s elapsedMs=%d", BuildConfig.VERSION_CODE,
+                android.os.Build.VERSION.SDK_INT, level, android.os.SystemClock.elapsedRealtime());
     }
 
     /**
@@ -104,6 +124,10 @@ public final class XLogInitializer {
             for (File file : files) {
                 file.delete();
             }
+        }
+        File[] snapshots = new File(context.getCacheDir(), "diagnostics").listFiles();
+        if (snapshots != null) {
+            for (File snapshot : snapshots) snapshot.delete();
         }
         init(context);
     }

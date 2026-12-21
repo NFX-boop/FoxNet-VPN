@@ -258,9 +258,8 @@ private fun SetupChecklistRow(icon: Int, title: String, description: String? = n
 
 @Composable
 fun ConnectFailedHelpDialog(
-    tokenIsStale: Boolean,
-    onGetToken: () -> Unit,
-    onBypass: () -> Unit,
+    onRetry: () -> Unit,
+    onChoose: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -275,15 +274,13 @@ fun ConnectFailedHelpDialog(
         text = {
             Column {
                 Text(
-                    text = stringResource(
-                        if (tokenIsStale) R.string.connect_failed_help_message_token_stale else R.string.connect_failed_help_message,
-                    ),
+                    text = stringResource(R.string.connect_failed_help_message),
                     fontSize = 13.sp,
                     modifier = Modifier.padding(bottom = 14.dp),
                 )
-                ConnectFailedHelpRow(text = stringResource(R.string.connect_failed_help_bypass), onClick = onBypass)
+                ConnectFailedHelpRow(text = stringResource(R.string.connect_failed_help_retry), onClick = onRetry)
                 Spacer(modifier = Modifier.height(8.dp))
-                ConnectFailedHelpRow(text = stringResource(R.string.connect_failed_help_get_token), onClick = onGetToken)
+                ConnectFailedHelpRow(text = stringResource(R.string.connect_failed_help_choose), onClick = onChoose)
             }
         },
         confirmButton = {

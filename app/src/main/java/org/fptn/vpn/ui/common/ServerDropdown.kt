@@ -46,8 +46,14 @@ fun HomeServerDropdown(
     onToggleFavorite: (ServerEntity, String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    openRequest: Int = 0,
 ) {
     var expanded by remember(enabled) { mutableStateOf(false) }
+    var consumedRequest by remember { mutableIntStateOf(openRequest) }
+    LaunchedEffect(openRequest) {
+        if (enabled && openRequest != consumedRequest) expanded = true
+        consumedRequest = openRequest
+    }
     BackHandler(enabled = enabled && expanded) { expanded = false }
     Column(modifier) {
         Box(

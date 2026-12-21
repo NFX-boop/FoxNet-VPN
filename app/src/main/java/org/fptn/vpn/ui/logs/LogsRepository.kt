@@ -68,7 +68,7 @@ class LogsRepository(private val logsDir: File) {
     fun readAfter(file: File, offset: Long): LogsChunk? {
         val length = file.length()
         if (length <= offset) return null
-        val text = readRange(file, offset, length)
+        val text = readRange(file, offset, minOf(length, offset + DEFAULT_CHUNK_BYTES))
         val lastNewline = text.lastIndexOf('\n')
         if (lastNewline < 0) return null
         return LogsChunk(

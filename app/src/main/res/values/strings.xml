@@ -89,19 +89,19 @@
     <string name="token_saving_failed">Invalid link format!</string>
 
     <string name="connect_failed_help_title">Couldn\'t connect</string>
-    <string name="connect_failed_help_message">Change the bypass blocking method, or get a new token if you haven\'t updated it for more than three days.</string>
+    <string name="connect_failed_help_message">Check your connection or try another network.</string>
     <string name="connect_failed_help_message_token_stale">Change the bypass blocking method, or get a new token — yours has not been updated for more than three days.</string>
     <string name="connect_failed_help_get_token">Get token</string>
     <string name="connect_failed_help_bypass">Change bypass method</string>
-    <string name="connect_failed_help_skip">Skip</string>
+    <string name="connect_failed_help_skip">Close</string>
 
     <string name="telegram_bot_link" translatable="false">https://t.me/FoxNetVPN</string>
 
     <!--Error codes strings-->
     <string name="server_list_is_empty">No eligible servers for automatic selection</string>
-    <string name="find_fastest_server_timeout">The time limit to find the fastest server has expired.</string>
-    <string name="all_servers_are_unreachable">Could not automatically select a server.</string>
-    <string name="connect_to_server_error">Server is unavailable! Please try using a different server.</string>
+    <string name="find_fastest_server_timeout">Server selection timed out.</string>
+    <string name="all_servers_are_unreachable">Could not connect on this network.</string>
+    <string name="connect_to_server_error">Could not connect to the selected server.</string>
     <string name="dns_server_error">Network error: Failed to retrieve DNS information from the server.</string>
     <string name="vpn_interface_error">Failed to create the VPN interface.</string>
     <string name="kill_switch_activation_failed">Could not activate Kill Switch. Internet traffic may travel outside the VPN.</string>
@@ -218,7 +218,7 @@
     <string name="traffic_notification_enable">Connection traffic in status bar</string>
 
     <string name="connect_failed_help_settings_title">Failed connection hints:</string>
-    <string name="connect_failed_help_settings_description">After two consecutive failed initial connections, suggest changing the blocking bypass method or getting a new token.</string>
+    <string name="connect_failed_help_settings_description">After two failed connections, offer to retry or choose a server.</string>
     <string name="connect_failed_help_enable">Connection error tips</string>
 
     <string name="home_screen_settings_title">Home screen:</string>
@@ -296,7 +296,7 @@
     <string name="logs_copied">Logs copied to clipboard</string>
     <string name="logs_empty">No logs to copy</string>
     <string name="view_and_copy_application_logs">View application operation logs</string>
-    <string name="send_log_file">Send log file</string>
+    <string name="send_log_file">Share diagnostics</string>
     <string name="logs_error_no_directory">No logs directory.</string>
     <string name="logs_error_no_files">No log files.</string>
     <string name="logs_error_empty_file">Log file is empty.</string>
@@ -444,4 +444,13 @@
     <string name="updater_transfer_failed">Could not download the APK. Check your connection and free space.</string>
     <string name="updater_install_failed">Could not open the Android installer. Try again.</string>
     <string name="updater_manage_busy">Finish or cancel the current download before managing update offers.</string>
+    <string name="connect_failed_help_retry">Retry</string>
+    <string name="connect_failed_help_choose">Choose server</string>
+    <string name="diagnostics_title">Connection diagnostics</string>
+    <string name="diagnostics_detail">Choose the time range to share. Includes build, network type, node IDs, errors and traffic counters. Use Info or a more detailed log level.</string>
+    <string name="diagnostics_day">Last 24 hours</string>
+    <string name="diagnostics_week">Last 7 days</string>
+    <string name="diagnostics_wait">Preparing file…</string>
+    <string name="diagnostics_failed">Could not prepare or share diagnostics. Check free space.</string>
+    <string name="diagnostics_empty">No connection events in this period. Check the log level.</string>
 </resources>

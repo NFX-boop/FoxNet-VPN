@@ -30,47 +30,32 @@ import com.foxnet.app.services.websocket.NativeHttpsClientImpl;
 import com.foxnet.app.services.websocket.NativeResponse;
 import org.json.JSONObject;
 
-import com.foxnet.app.exception.ErrorCode;
-import com.foxnet.app.exception.PVNClientException;
-
-import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicReference;
-
-public class NativeLoginTask implements Callable<SpeedTestResult> {
+final class NativeLoginTask {
     private static final String LOGIN_URL = "/api/v1/login";
-    private static final int TIMEOUT = 10;
 
-    private final ServerEntity serverEntity;
-    private final NativeHttpsClientImpl nativeHttpsClient;
-    private final AtomicReference<PVNClientException> sharedAuthError;
-
-    public NativeLoginTask(ServerEntity serverEntity, String sniHost, BypassCensorshipMethod censorshipStrategy, SniSpoofingMode sniSpoofingMode, AtomicReference<PVNClientException> sharedAuthError) {
-        this.serverEntity = serverEntity;
-        this.sharedAuthError = sharedAuthError;
-        this.nativeHttpsClient = new NativeHttpsClientImpl(
-                serverEntity.getHost(),
-                serverEntity.getPort(),
-                serverEntity.getMd5ServerFingerprint(),
-                sniHost,
-                censorshipStrategy,
-                sniSpoofingMode
-        );
-    }
-
-    @Override
-    public SpeedTestResult call() throws Exception {
-        String requestBody = new Gson().toJson(new LoginRequest(serverEntity.getUsername(), serverEntity.getPassword()));
-        NativeResponse response = nativeHttpsClient.Post(LOGIN_URL, requestBody, TIMEOUT);
-        if (response != null && response.code == 200) {
-            JSONObject json = new JSONObject(response.body);
-            String accessToken = json.getString("access_token");
-            return new SpeedTestResult(serverEntity, accessToken);
+    static SpeedTestResult run(ServerEntity server, String sniHost, BypassCensorshipMethod strategy,
+                               SniSpoofingMode spoofing) throws Exception {
+        // Allocate on the worker, never for queued jobs cancelled before they start.
+        NativeHttpsClientImpl client = new NativeHttpsClientImpl(server.getHost(), server.getPort(),
+                server.getMd5ServerFingerprint(), sniHost, strategy, spoofing);
+        try {
+            String body = new Gson().toJson(new LoginRequest(server.getUsername(), server.getPassword()));
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            NativeResponse response = client.Post(LOGIN_URL, body, 10);
+            if (response == null) throw new LoginRace.Failure(-1);
+            if (response.code != 200) throw new LoginRace.Failure(response.code);
+            try {
+                Object token = new JSONObject(response.body).opt("access_token");
+                if (token instanceof String && !((String) token).trim().isEmpty()) {
+                    return new SpeedTestResult(server, (String) token);
+                }
+            } catch (org.json.JSONException | RuntimeException ignored) {
+                // Do not put response bodies into exceptions or logs.
+            }
+            throw new LoginRace.Failure(LoginRace.INVALID_RESPONSE);
+        } finally {
+            // Cancellation never destroys a handle while nativePost is still using it.
+            client.release();
         }
-        if (response != null && response.code == 401) {
-            PVNClientException ex = new PVNClientException(ErrorCode.ACCESS_TOKEN_ERROR);
-            sharedAuthError.set(ex);
-            throw ex;
-        }
-        throw new Exception("Login failed for " + serverEntity.getHost() + " [code=" + (response != null ? response.code : -1) + "]");
     }
 }

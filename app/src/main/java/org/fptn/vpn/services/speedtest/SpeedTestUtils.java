@@ -25,6 +25,7 @@ import com.elvishew.xlog.XLog;
 import com.foxnet.app.database.entity.ServerEntity;
 import com.foxnet.app.enums.BypassCensorshipMethod;
 import com.foxnet.app.enums.SniSpoofingMode;
+import com.foxnet.app.utils.NetDiag;
 import com.foxnet.app.exception.ErrorCode;
 import com.foxnet.app.exception.PVNClientException;
 
@@ -36,7 +37,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 public class SpeedTestUtils {
@@ -82,50 +84,60 @@ public class SpeedTestUtils {
         return null;
     }
 
-    public static SpeedTestResult findServerByLogin(List<ServerEntity> serverEntityList, String sniHostName, BypassCensorshipMethod censorshipStrategy, SniSpoofingMode sniSpoofingMode) throws PVNClientException {
-        XLog.tag(TAG).i("Login-based server selection started [candidates=%d]", serverEntityList != null ? serverEntityList.size() : 0);
+    // A native call can outlive Future.cancel. Bound parallel logins across repeated user taps too.
+    private static final ExecutorService LOGIN_POOL = Executors.newFixedThreadPool(LoginRace.WORKERS);
+    private static final AtomicLong SCANS = new AtomicLong();
 
-        if (serverEntityList != null && !serverEntityList.isEmpty()) {
-            List<ServerEntity> selectedServers = selectServersForTesting(serverEntityList);
-            XLog.tag(TAG).d("Testing %d/%d servers via login", selectedServers.size(), serverEntityList.size());
-
-            AtomicReference<PVNClientException> authError = new AtomicReference<>();
-            ExecutorService executor = Executors.newFixedThreadPool(selectedServers.size());
-            List<NativeLoginTask> tasks = selectedServers.stream()
-                    .map(server -> new NativeLoginTask(server, sniHostName, censorshipStrategy, sniSpoofingMode, authError))
-                    .collect(Collectors.toList());
-            try {
-                SpeedTestResult result = executor.invokeAny(tasks, SEARCH_BEST_SERVER_MAX_TIMEOUT, TimeUnit.SECONDS);
-                if (result == null || result.getServerEntity() == null) {
-                    throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
-                }
-                XLog.tag(TAG).i("Fastest server found via login [server=%s]", result.getServerEntity().getServerInfo());
-                return result;
-            } catch (InterruptedException e) {
-                XLog.tag(TAG).w("Speed test was externally cancelled");
-                Thread.currentThread().interrupt();
-            } catch (TimeoutException e) {
-                XLog.tag(TAG).e("Speed test timed out after %d seconds", SEARCH_BEST_SERVER_MAX_TIMEOUT);
-                throw new PVNClientException(ErrorCode.FIND_FASTEST_SERVER_TIMEOUT);
-            } catch (ExecutionException e) {
-                XLog.tag(TAG).e("Speed test execution failed: %s", e.getMessage());
-                PVNClientException captured = authError.get();
-                if (captured != null) {
-                    throw captured;
-                }
-                throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
-            } finally {
-                executor.shutdownNow();
-            }
-        } else {
+    public static SpeedTestResult findServerByLogin(List<ServerEntity> candidates, String sni,
+            BypassCensorshipMethod method, SniSpoofingMode mode,
+            BooleanSupplier live, BooleanSupplier retryAllowed) throws PVNClientException {
+        if (candidates == null || candidates.isEmpty()) {
             throw new PVNClientException(ErrorCode.SERVER_LIST_NULL_OR_EMPTY);
         }
-        return null; // Interrupted selection only. The caller checks the interrupt flag.
+        List<ServerEntity> nodes = selectServersForTesting(candidates);
+        long scan = SCANS.incrementAndGet();
+        long started = System.nanoTime();
+        NetDiag.info("auto_start scan=%d eligible=%d selected=%d workers=%d", scan,
+                candidates.size(), nodes.size(), Math.min(nodes.size(), LoginRace.WORKERS));
+        for (ServerEntity node : nodes) {
+            NetDiag.info("candidate scan=%d node=%d country=%s", scan, node.getId(), NetDiag.country(node.getCountryCode()));
+        }
+        LoginRace.Events events = new LoginRace.Events() {
+            @Override public void probe(int index, int round, int code, long ms, boolean cancelled) {
+                NetDiag.info("auto_result scan=%d round=%d node=%d code=%d ms=%d cancelled=%b",
+                        scan, round, nodes.get(index).getId(), code, ms, cancelled);
+            }
+            @Override public void summary(int round, int total, int auth, int port, boolean retry) {
+                NetDiag.info("auto_failed scan=%d round=%d total=%d auth401=%d port609=%d other=%d retry=%b",
+                        scan, round, total, auth, port, total - auth - port, retry);
+            }
+        };
+        try {
+            SpeedTestResult result = LoginRace.run(nodes.size(), LOGIN_POOL,
+                    (index, round) -> {
+                        ServerEntity server = nodes.get(index);
+                        NetDiag.info("auto_probe scan=%d round=%d node=%d", scan, round, server.getId());
+                        return NativeLoginTask.run(server, sni, method, mode);
+                    }, events, live, retryAllowed, TimeUnit.SECONDS.toMillis(SEARCH_BEST_SERVER_MAX_TIMEOUT), 1000);
+            NetDiag.info("auto_selected scan=%d node=%d ms=%d", scan, result.getServerEntity().getId(),
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+            return result;
+        } catch (InterruptedException stopped) {
+            NetDiag.info("auto_cancelled scan=%d", scan);
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (TimeoutException expired) {
+            NetDiag.info("auto_timeout scan=%d", scan);
+            throw new PVNClientException(ErrorCode.FIND_FASTEST_SERVER_TIMEOUT);
+        } catch (LoginRace.Failure failed) {
+            throw new PVNClientException(failed.code == 401
+                    ? ErrorCode.ACCESS_TOKEN_ERROR : ErrorCode.ALL_SERVERS_UNREACHABLE);
+        }
     }
 
-    private static List<ServerEntity> selectServersForTesting(List<ServerEntity> servers) {
-        if (servers.size() <= 1) {
-            return servers;
+    static List<ServerEntity> selectServersForTesting(List<ServerEntity> servers) {
+        if (servers.size() <= LoginRace.FULL_POOL) {
+            return new ArrayList<>(servers);
         }
 
         // Select premium servers

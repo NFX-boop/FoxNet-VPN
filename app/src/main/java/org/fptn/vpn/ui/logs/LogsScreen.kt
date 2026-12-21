@@ -1,6 +1,14 @@
 package com.foxnet.app.ui.logs
 
 import android.content.Context
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import com.foxnet.app.BuildConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -72,6 +80,50 @@ fun LogsScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiStateLiveData.observeAsState(LogsUiState.Loading)
     var showShareDialog by remember { mutableStateOf(false) }
+    var chooseRange by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun export(hours: Int) {
+        if (exporting) return
+        chooseRange = false
+        exporting = true
+        scope.launch {
+            try {
+                val snapshot = withContext(Dispatchers.IO) {
+                    DiagnosticExport.write(
+                        File(context.filesDir, "logs2"),
+                        File(context.cacheDir, "diagnostics"),
+                        BuildConfig.VERSION_NAME,
+                        hours,
+                    )
+                }
+                if (snapshot == null) {
+                    Toast.makeText(context, R.string.diagnostics_empty, Toast.LENGTH_LONG).show()
+                } else {
+                    sendLogFile(context, snapshot)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(context, R.string.diagnostics_failed, Toast.LENGTH_LONG).show()
+            } finally {
+                exporting = false
+            }
+        }
+    }
+    if (chooseRange) {
+        AlertDialog(
+            onDismissRequest = { chooseRange = false },
+            title = { Text(stringResource(R.string.diagnostics_title)) },
+            text = { Text(stringResource(R.string.diagnostics_detail)) },
+            confirmButton = {
+                TextButton(onClick = { export(24) }) { Text(stringResource(R.string.diagnostics_day)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { export(168) }) { Text(stringResource(R.string.diagnostics_week)) }
+            },
+        )
+    }
 
     val listState = rememberLazyListState()
     var pendingPrependAnchor by remember { mutableStateOf<PrependAnchor?>(null) }
@@ -204,11 +256,11 @@ fun LogsScreen(
         }
 
         LegacyPillButton(
-            text = stringResource(R.string.send_log_file),
+            text = stringResource(if (exporting) R.string.diagnostics_wait else R.string.send_log_file),
             backgroundDrawable = R.drawable.round_back_secondary_100,
             textColor = Primary,
-            onClick = { sendLogFile(context, content?.file) },
-            enabled = content?.file != null,
+            onClick = { chooseRange = true },
+            enabled = !exporting && content?.file != null,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
 

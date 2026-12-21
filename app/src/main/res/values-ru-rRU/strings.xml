@@ -84,17 +84,17 @@
     <string name="token_saving_failed">Неверный формат токена!</string>
 
     <string name="connect_failed_help_title">Не удалось подключиться</string>
-    <string name="connect_failed_help_message">Смените метод обхода блокировок или получите новый токен, если не обновляли его больше трех дней.</string>
+    <string name="connect_failed_help_message">Проверьте соединение или попробуйте другую сеть.</string>
     <string name="connect_failed_help_message_token_stale">Смените метод обхода блокировок или получите новый токен — он не обновлялся больше трех дней.</string>
     <string name="connect_failed_help_get_token">Получить токен</string>
     <string name="connect_failed_help_bypass">Сменить метод обхода</string>
-    <string name="connect_failed_help_skip">Пропустить</string>
+    <string name="connect_failed_help_skip">Закрыть</string>
 
     <!--Сообщения об ошибках-->
     <string name="server_list_is_empty">Нет подходящих серверов для автовыбора</string>
-    <string name="find_fastest_server_timeout">Превышен временной лимит при поиске самого быстрого сервера!</string>
-    <string name="all_servers_are_unreachable">Не удалось автоматически выбрать сервер</string>
-    <string name="connect_to_server_error">Сервер недоступен! Попробуйте использовать другой сервер.</string>
+    <string name="find_fastest_server_timeout">Время поиска сервера истекло</string>
+    <string name="all_servers_are_unreachable">Не удалось подключиться через эту сеть</string>
+    <string name="connect_to_server_error">Не удалось подключиться к выбранному серверу</string>
     <string name="dns_server_error">Ошибка сети! Не удалось получить DNS сервер!</string>
     <string name="waiting_for_network">Ожидание сети...</string>
     <string name="no_active_internet_connections">Нет подключения к интернету!</string>
@@ -201,7 +201,7 @@
     <string name="traffic_notification_enable">Трафик подключения в статус-баре</string>
 
     <string name="connect_failed_help_settings_title">Подсказки при неудачном подключении:</string>
-    <string name="connect_failed_help_settings_description">Предлагать сменить метод обхода блокировок или получить новый токен после двух подряд неудачных первоначальных подключений.</string>
+    <string name="connect_failed_help_settings_description">После двух неудачных подключений предлагать повторную попытку или выбор сервера.</string>
     <string name="connect_failed_help_enable">Подсказки при ошибках подключения</string>
 
     <string name="home_screen_settings_title">Главный экран:</string>
@@ -279,7 +279,7 @@
     <string name="logs_copied">Логи скопированы в буфер обмена</string>
     <string name="logs_empty">Нет логов для копирования</string>
     <string name="view_and_copy_application_logs">Просмотр логов работы приложения</string>
-    <string name="send_log_file">Отправить файл лога</string>
+    <string name="send_log_file">Отправить диагностику</string>
     <string name="logs_error_no_directory">Папка с логами отсутствует.</string>
     <string name="logs_error_no_files">Файлы логов отсутствуют.</string>
     <string name="logs_error_empty_file">Файл лога пуст.</string>
@@ -427,4 +427,13 @@
     <string name="updater_transfer_failed">Не удалось загрузить APK. Проверьте соединение и свободное место.</string>
     <string name="updater_install_failed">Не удалось открыть установщик Android. Повторите попытку.</string>
     <string name="updater_manage_busy">Завершите или отмените текущую загрузку перед управлением обновлениями.</string>
+    <string name="connect_failed_help_retry">Повторить</string>
+    <string name="connect_failed_help_choose">Выбрать сервер</string>
+    <string name="diagnostics_title">Диагностика подключения</string>
+    <string name="diagnostics_detail">Выберите период. Файл содержит номер сборки, тип сети, номера серверов, ошибки и счётчики трафика. Для полной записи выберите уровень «Информация» или подробнее.</string>
+    <string name="diagnostics_day">За 24 часа</string>
+    <string name="diagnostics_week">За 7 дней</string>
+    <string name="diagnostics_wait">Подготовка файла…</string>
+    <string name="diagnostics_failed">Не удалось подготовить или отправить файл. Проверьте свободное место.</string>
+    <string name="diagnostics_empty">За этот период нет событий подключения. Проверьте уровень логирования.</string>
 </resources>

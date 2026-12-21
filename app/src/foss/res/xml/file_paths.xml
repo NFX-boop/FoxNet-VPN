@@ -7,4 +7,5 @@
         name="logs"
         path="logs2/" />
     <cache-path name="updates" path="updates/" />
+    <cache-path name="diagnostics" path="diagnostics/" />
 </paths>

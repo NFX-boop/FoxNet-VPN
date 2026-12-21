@@ -59,6 +59,8 @@ import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
 
 import com.elvishew.xlog.XLog;
+import com.foxnet.app.utils.NetDiag;
+import com.foxnet.app.utils.PingSession;
 
 import com.foxnet.app.R;
 import com.foxnet.app.network.DomainBlocker;
@@ -680,6 +682,7 @@ public class FptnService extends VpnService {
             XLog.tag(TAG).w("Received null intent — service restarted by system; reconnecting");
             startForegroundWithNotification(getString(R.string.connecting));
             // Recover a sticky start through the existing restore cycle.
+            PingSession.cancelActive();
             restoringSession = true;
             coldConnectAttempt = false;
             // Fresh process: the episode budget field is still 0 — fund the recovery episode,
@@ -702,6 +705,7 @@ public class FptnService extends VpnService {
             restoringSession = false;
             restoreRetryCount.set(0);
             restoreHandler.removeCallbacksAndMessages(null);
+            PingSession.cancelActive();
             coldConnectAttempt = true;
             // Withdraw any previous BLOCKED before the worker can replace that interface.
             serviceStateMutableLiveData.setValue(FptnServiceState.FAKE_CONNECTING);
@@ -936,11 +940,12 @@ public class FptnService extends VpnService {
                 path.lost(network);
                 awaitingConfirmation = false;
             }
-            XLog.tag(TAG).d("default lost");
+            NetDiag.info("default_lost");
         }
 
         @Override
         public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
+            NetDiag.info("capabilities %s", NetDiag.capabilities(caps));
             update(network, () -> {
                 int count = physicalTransportCount(caps);
                 if (count == 0) {
@@ -990,7 +995,7 @@ public class FptnService extends VpnService {
                 }
             }
             // The observer's decision precedes the final ownership check and transport call.
-            if (confirmation != null) XLog.tag(TAG).d(confirmation);
+            if (confirmation != null) NetDiag.info("link %s", confirmation);
             if (!requested) return;
             // Recheck ownership after releasing the monitor. Never run transport code under it.
             synchronized (FptnService.this) {
@@ -1104,6 +1109,7 @@ public class FptnService extends VpnService {
             }
         };
         connectivityManager.registerNetworkCallback(NetworkUtils.createNetworkRequest(), networkWaitCallback);
+        NetDiag.info("wait_network node=%d %s", pendingServerId, NetDiag.network(connectivityManager));
         XLog.tag(TAG).i("Waiting for network connectivity [pendingServerId=%d]", pendingServerId);
     }
 
@@ -1162,6 +1168,8 @@ public class FptnService extends VpnService {
         submittedConnectionAttempt = submitTask(() -> {
             try {
                 if (!tuns.live(ticket)) return;
+                NetDiag.info("connect_start requested=%d restore=%b %s", initialServerId,
+                        restoringSession, NetDiag.network(connectivityManager));
                 postState(ticket, FptnServiceState.FAKE_CONNECTING, null, null);
 
                 NotificationManager notificationManager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -1212,7 +1220,9 @@ public class FptnService extends VpnService {
                         XLog.tag(TAG).i("Auto-selecting fastest server via login");
                         notifyWhileLive(ticket, getString(R.string.connecting_auto), "");
                         List<ServerEntity> serverEntities = appDatabase.serverDAO().getServerList(false);
-                        SpeedTestResult loginResult = SpeedTestUtils.findServerByLogin(serverEntities, sniHostname, bypassCensorshipMethod, sniSpoofingMode);
+                        SpeedTestResult loginResult = SpeedTestUtils.findServerByLogin(serverEntities, sniHostname,
+                                bypassCensorshipMethod, sniSpoofingMode, () -> tuns.live(ticket),
+                                () -> coldConnectAttempt && !restoringSession && NetworkUtils.isOnline(connectivityManager));
                         if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
                         ServerEntity server = loginResult == null ? null : loginResult.getServerEntity();
                         if (server == null) {
@@ -1239,6 +1249,18 @@ public class FptnService extends VpnService {
                             }
                             return;
                         }
+                        if (ErrorCode.Companion.isServerUnreachable(e.errorCode)
+                                && !NetworkUtils.isOnline(connectivityManager)) {
+                            // Match an initially offline start, without entering restore or extending its budget.
+                            if (!tuns.live(ticket)) return;
+                            pendingServerId = SELECTED_SERVER_ID_AUTO;
+                            remainingFallbackBudget.set(SharedPrefUtils.getReconnectAttemptsCount(this));
+                            postState(ticket, FptnServiceState.builder()
+                                    .connectionState(ConnectionState.WAITING_FOR_NETWORK).build(),
+                                    getString(R.string.waiting_for_network), "");
+                            registerNetworkWaitCallback(ticket);
+                            return;
+                        }
                         XLog.tag(TAG).e("Auto-select failed: %s", e.getMessage());
                         disconnect(ticket, e);
                     }
@@ -1261,6 +1283,7 @@ public class FptnService extends VpnService {
 
     private void switchState(Ticket ticket, ConnectionState connectionState, int reconnectCount,
                              Installation<ParcelFileDescriptor> generation) {
+        NetDiag.info("state value=%s attempt=%d connection=%d", connectionState, reconnectCount, ticket.owner);
         XLog.tag(TAG).i("State transition -> %s%s", connectionState,
                 reconnectCount > 0 ? " [attempt " + reconnectCount + "]" : "");
         switch (connectionState) {
@@ -1360,8 +1383,8 @@ public class FptnService extends VpnService {
 
     private void connectInternal(ServerEntity serverEntity, String sniHostname, String preFetchedToken, int maxReconnectCount, int fallbackThreshold, Ticket ticket) throws UnknownHostException {
         if (!tuns.live(ticket)) return;
-        XLog.tag(TAG).i("Connecting to [%s] at %s:%d via sni=[%s]",
-                serverEntity.getServerInfo(), serverEntity.getHost(), serverEntity.getPort(), sniHostname);
+        NetDiag.info("connect_node node=%d country=%s autoLogin=%b %s", serverEntity.getId(),
+                NetDiag.country(serverEntity.getCountryCode()), preFetchedToken != null, NetDiag.network(connectivityManager));
         notifyWhileLive(ticket, getString(R.string.connecting_to) + serverEntity.getServerInfo(), "");
 
         acquirePowerLock();
@@ -1384,9 +1407,7 @@ public class FptnService extends VpnService {
         }
 
         ConnectionStrategy connectionStrategy = SharedPrefUtils.getConnectionStrategy(this);
-        XLog.tag(TAG).i("Connection params [bypass=%s, spoofingMode=%s, maxRetries=%d, fallbackThreshold=%d, retryDelay=%ds, watchIP=%b, watchNetwork=%b]",
-                bypassCensorshipMethod,
-                sniSpoofingMode,
+        NetDiag.info("policy maxRetries=%d fallbackThreshold=%d retryDelaySec=%d watchIp=%b watchNetwork=%b",
                 maxReconnectCount, fallbackThreshold, delayBetweenAttempts,
                 reconnectOnChangeIPEnabled, reconnectOnChangeNetworkTypeEnabled);
 
@@ -1520,7 +1541,8 @@ public class FptnService extends VpnService {
 
                 List<ServerEntity> serverEntities = appDatabase.serverDAO().getServerList(false);
                 try {
-                    SpeedTestResult loginResult = SpeedTestUtils.findServerByLogin(serverEntities, sniHostname, bypassCensorshipMethod, sniSpoofingMode);
+                    SpeedTestResult loginResult = SpeedTestUtils.findServerByLogin(serverEntities, sniHostname,
+                            bypassCensorshipMethod, sniSpoofingMode, () -> tuns.live(ticket), () -> false);
                     if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
                     ServerEntity server = loginResult == null ? null : loginResult.getServerEntity();
                     if (server == null) {
@@ -1725,6 +1747,13 @@ public class FptnService extends VpnService {
         if (pendingAttempt != null && !pendingAttempt.isDone()) {
             pendingAttempt.cancel(true);
         }
+        NetDiag.info("disconnect reason=%s established=%b blocked=%b", exception != null
+                ? exception.errorCode.name() : ACTION_DISCONNECT.equals(disconnectReasonKey) ? "STOP"
+                : DISCONNECT_REASON_IO_ERROR.equals(disconnectReasonKey) ? "IO"
+                : DISCONNECT_REASON_SYSTEM_REVOKED.equals(disconnectReasonKey) ? "REVOKED"
+                : DISCONNECT_REASON_CLOSED_UNEXPECTEDLY.equals(disconnectReasonKey) ? "CLOSED"
+                : DISCONNECT_REASON_UNEXPECTED_ERROR.equals(disconnectReasonKey) ? "UNEXPECTED"
+                : stop != null ? "DESTROYED" : "OTHER", decision.session.sessionEstablished, decision.hold);
         String disconnectReason = resolveDisconnectReason(disconnectReasonKey);
         if (exception != null) {
             XLog.tag(TAG).w("DISCONNECT REASON: error [code=%s, message=%s]",

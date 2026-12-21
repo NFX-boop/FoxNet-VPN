@@ -21,6 +21,8 @@
 package com.foxnet.app.services.websocket;
 
 import com.elvishew.xlog.XLog;
+import com.foxnet.app.utils.NetDiag;
+import android.os.SystemClock;
 import com.google.gson.Gson;
 
 import com.foxnet.app.database.entity.ServerEntity;
@@ -129,6 +131,7 @@ public class WebSocketClientWrapper {
         if (cachedAccessToken == null) {
             cachedAccessToken = getAccessToken();
         } else {
+            NetDiag.info("api_cached stage=login node=%d", serverEntity.getId());
             XLog.tag(getTag()).d("Re-using cached access token (skipping login)");
         }
 
@@ -207,7 +210,10 @@ public class WebSocketClientWrapper {
             if (isShutdown() || Thread.currentThread().isInterrupted()) {
                 throw new PVNClientException(ErrorCode.CONNECT_TO_SERVER_ERROR);
             }
+            long startedMs = SystemClock.elapsedRealtime();
             NativeResponse response = nativeHttpsClient.Post(LOGIN_URL, requestBody, 6);
+            NetDiag.info("api stage=login node=%d attempt=%d code=%d ms=%d", serverEntity.getId(),
+                    attempt, response == null ? -1 : response.code, SystemClock.elapsedRealtime() - startedMs);
             if (response != null) {
                 if (response.code == 200) {
                     try {
@@ -216,10 +222,10 @@ public class WebSocketClientWrapper {
                         XLog.tag(getTag()).i("Access token acquired successfully [attempt=%d]", attempt);
                         return accessToken;
                     } catch (JSONException e) {
-                        XLog.tag(getTag()).e("Failed to parse access token response: %s", e.getMessage());
+                        NetDiag.info("api_invalid stage=login node=%d", serverEntity.getId());
                     }
                 } else if (response.code == 401) {
-                    XLog.tag(getTag()).e("Authentication rejected by server [code=401, error=%s]", response.errorMessage);
+                    XLog.tag(getTag()).e("Authentication rejected by server [code=401]");
                     throw new PVNClientException(ErrorCode.ACCESS_TOKEN_ERROR);
                 }
             }
@@ -238,6 +244,7 @@ public class WebSocketClientWrapper {
 
     public DnsServers getDnsServers() throws PVNClientException {
         if (cachedDnsServers != null) {
+            NetDiag.info("api_cached stage=dns node=%d", serverEntity.getId());
             XLog.tag(getTag()).d("Re-using cached DNS servers (skipping /api/v1/dns request)");
             return cachedDnsServers;
         }
@@ -245,10 +252,13 @@ public class WebSocketClientWrapper {
             if (isShutdown() || Thread.currentThread().isInterrupted()) {
                 throw new PVNClientException(ErrorCode.CONNECT_TO_SERVER_ERROR);
             }
+            long startedMs = SystemClock.elapsedRealtime();
             NativeResponse response = nativeHttpsClient.Get(DNS_URL, 6);
+            NetDiag.info("api stage=dns node=%d attempt=%d code=%d ms=%d", serverEntity.getId(),
+                    attempt, response == null ? -1 : response.code, SystemClock.elapsedRealtime() - startedMs);
             if (response != null && response.code == 200) {
                 DnsServers dnsServers = new Gson().fromJson(response.body, DnsServers.class);
-                XLog.tag(getTag()).i("DNS servers received: %s", dnsServers.toString());
+                XLog.tag(getTag()).i("DNS settings received");
                 cachedDnsServers = dnsServers;
                 return dnsServers;
             }

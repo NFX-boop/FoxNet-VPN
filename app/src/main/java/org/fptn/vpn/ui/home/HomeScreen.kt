@@ -94,7 +94,6 @@ import com.foxnet.app.exception.ErrorCode
 import androidx.core.net.toUri
 
 private const val TOKEN_MAX_AGE_MS = 14L * 24 * 60 * 60 * 1000
-private const val TOKEN_STALE_AGE_MS = 3L * 24 * 60 * 60 * 1000
 private const val CONNECT_FAILURES_BEFORE_HELP = 2
 private const val FOXNET_DIAG_TAG = "FoxNetDiag"
 
@@ -189,7 +188,7 @@ fun HomeScreen(
     }
     val showVpnSetupErrorDialog = vpnSetupMessage != null
     var showConnectFailedHelpDialog by remember { mutableStateOf(false) }
-    var connectFailedTokenStale by remember { mutableStateOf(false) }
+    var openServers by remember { mutableStateOf(0) }
     var showShareDialog by remember { mutableStateOf(false) }
     var privacyPrompt by remember { mutableStateOf<AppPrivacyChecker.Prompt?>(null) }
 
@@ -210,6 +209,7 @@ fun HomeScreen(
         pendingPermissionServer = null
         if (result.resultCode == Activity.RESULT_OK) {
             if (requested != null && requested === selectedServer && vpnIdleForConnect()) {
+                viewModel.stopCheckingPing()
                 FptnService.startToConnect(context, requested)
             }
         } else {
@@ -237,6 +237,7 @@ fun HomeScreen(
             pendingPermissionServer = selectedServer
             vpnPermissionLauncher.launch(intent)
         } else {
+            viewModel.stopCheckingPing()
             viewModel.serviceStateMutableLiveData.postValue(FptnServiceState.FAKE_CONNECTING)
             FptnService.startToConnect(context, selectedServer)
         }
@@ -399,7 +400,11 @@ fun HomeScreen(
         // A returning favorite may replace an automatic placeholder, never a user's Auto pick.
         val restoreFavorite = connectionState == ConnectionState.DISCONNECTED &&
             favoriteServer != null && selectedServer.IsAuto() && !explicitAuto
-        if (serverEntities.isNotEmpty() && (enteringDisconnected || !serverSelectionInitialized || removed || restoreFavorite)) {
+        // Retry should target the failed manual choice (including explicit Auto), even with a favorite.
+        val failedChoice = enteringDisconnected && serverSelectionInitialized &&
+            serviceState.exception?.let { ErrorCode.isServerUnreachable(it.errorCode) } == true &&
+            serverEntities.any { it.id == selectedServer.id }
+        if (!failedChoice && serverEntities.isNotEmpty() && (enteringDisconnected || !serverSelectionInitialized || removed || restoreFavorite)) {
             explicitAuto = false
             selectedServer = favoriteServer ?: if (SharedPrefUtils.getResetSelectedServerEnabled(context)) {
                 serverEntities[0]
@@ -418,6 +423,7 @@ fun HomeScreen(
             connectionState == ConnectionState.WAITING_FOR_NETWORK
         ) {
             dismissedTokenError = null
+            showConnectFailedHelpDialog = false
         }
         val exception = serviceState.exception ?: return@LaunchedEffect
         when {
@@ -432,8 +438,6 @@ fun HomeScreen(
                 ) {
                     SharedPrefUtils.saveConnectFailuresInRow(context, 0)
                     if (!showConnectFailedHelpDialog) {
-                        connectFailedTokenStale = System.currentTimeMillis() -
-                          SharedPrefUtils.getTokenUpdatedDate(context) > TOKEN_STALE_AGE_MS
                         showConnectFailedHelpDialog = true
                     }
                 }
@@ -610,6 +614,7 @@ fun HomeScreen(
                         }
                     } else {
                         HomeServerDropdown(
+                            openRequest = openServers,
                             servers = serverEntities,
                             selected = selectedServer,
                             onSelect = {
@@ -798,16 +803,15 @@ fun HomeScreen(
         )
     }
 
-    if (showConnectFailedHelpDialog) {
+    if (showConnectFailedHelpDialog && connectionState == ConnectionState.DISCONNECTED) {
         ConnectFailedHelpDialog(
-            tokenIsStale = connectFailedTokenStale,
-            onGetToken = {
+            onRetry = {
                 showConnectFailedHelpDialog = false
-                onNavigateUpdateToken()
+                if (vpnIdleForConnect()) onToggleConnectClick()
             },
-            onBypass = {
+            onChoose = {
                 showConnectFailedHelpDialog = false
-                onNavigateBypassMethods()
+                if (vpnIdleForConnect()) openServers++
             },
             onDismiss = { showConnectFailedHelpDialog = false },
         )
