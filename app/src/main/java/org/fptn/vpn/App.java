@@ -29,6 +29,7 @@ import android.content.res.Configuration;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.foxnet.app.utils.NetDiag;
 import com.foxnet.app.utils.SharedPrefUtils;
 import com.foxnet.app.utils.XLogInitializer;
 
@@ -41,6 +42,9 @@ public class App extends Application {
         super.onCreate();
         initXLog();
         registerOrientationController();
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            new Thread(this::logPreviousExit, "FoxNet-exit-info").start();
+        }
     }
 
     // Portrait is the manifest baseline; on tablets (or when the user opts in) we
@@ -90,6 +94,22 @@ public class App extends Application {
             activity.setRequestedOrientation(orientation);
         } catch (IllegalStateException ignored) {
             // API 26 forbids setRequestedOrientation on translucent activities.
+        }
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private void logPreviousExit() {
+        try {
+            android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+            if (am == null) return;
+            for (android.app.ApplicationExitInfo exit : am.getHistoricalProcessExitReasons(getPackageName(), 0, 5)) {
+                if (!getPackageName().equals(exit.getProcessName())) continue;
+                NetDiag.info("previous_exit timeMs=%d reason=%d status=%d importance=%d",
+                        exit.getTimestamp(), exit.getReason(), exit.getStatus(), exit.getImportance());
+                break;
+            }
+        } catch (RuntimeException unavailable) {
+            NetDiag.info("previous_exit unavailable=true");
         }
     }
 

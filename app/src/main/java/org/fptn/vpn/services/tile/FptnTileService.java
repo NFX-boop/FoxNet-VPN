@@ -81,7 +81,7 @@ public class FptnTileService extends TileService {
             XLog.tag(TAG).i("Tile clicked [state=%s]", serviceStateMutableLiveData.getValue());
             ConnectionState connectionState = serviceStateMutableLiveData.getValue();
             if (connectionState != null && connectionState.isActiveState()) {
-                FptnService.startToDisconnect(this);
+                FptnService.startToDisconnect(this, FptnService.StopSource.TILE);
             } else {
                 // Check notification enabled
                 if (!PermissionsUtils.checkNotificationEnabled(this)) {

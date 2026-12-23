@@ -68,7 +68,7 @@ public class WebSocketClientWrapper {
     private DnsServers cachedDnsServers = null;
 
     @Getter
-    private boolean shutdown = false;
+    private volatile boolean shutdown = false;
 
     public WebSocketClientWrapper(ServerEntity serverEntity,
                                   String tunAddressIPv4,
@@ -122,14 +122,28 @@ public class WebSocketClientWrapper {
         return this.nativeWebSocketClient.getIPv6Address();
     }
 
-    public synchronized void startWebSocket(BooleanSupplier current) throws PVNClientException, WebSocketAlreadyShutdownException {
+    public void startWebSocket(BooleanSupplier current) throws PVNClientException, WebSocketAlreadyShutdownException {
+        startWebSocket(current, false);
+    }
+
+    public void startWebSocket(BooleanSupplier current, boolean refresh)
+            throws PVNClientException, WebSocketAlreadyShutdownException {
+        // Do not hold the shutdown monitor for an extra HTTPS request during recovery.
+        if (isShutdown() || !current.getAsBoolean()) throw new WebSocketAlreadyShutdownException();
+        String fresh = refresh ? getAccessToken(1) : null;
+        openSocket(current, fresh);
+    }
+
+    private synchronized void openSocket(BooleanSupplier current, String fresh) throws PVNClientException, WebSocketAlreadyShutdownException {
         if (isShutdown() || !current.getAsBoolean()) {
             throw new WebSocketAlreadyShutdownException();
         }
         stopWebSocket();
 
-        if (cachedAccessToken == null) {
-            cachedAccessToken = getAccessToken();
+        if (fresh != null) {
+            cachedAccessToken = fresh;
+        } else if (cachedAccessToken == null) {
+            cachedAccessToken = getAccessToken(MAX_API_ATTEMPTS);
         } else {
             NetDiag.info("api_cached stage=login node=%d", serverEntity.getId());
             XLog.tag(getTag()).d("Re-using cached access token (skipping login)");
@@ -146,6 +160,7 @@ public class WebSocketClientWrapper {
                 if (currentFailure == this && current.getAsBoolean()) onFailureCallback.onFailure();
             }
         };
+        OnFailureCallback owner = currentFailure;
         nativeWebSocketClient = new NativeWebSocketClientImpl(
                 serverEntity.getHost(),
                 serverEntity.getPort(),
@@ -153,9 +168,13 @@ public class WebSocketClientWrapper {
                 tunAddressIPv6,
                 cachedAccessToken,
                 serverEntity.getMd5ServerFingerprint(),
-                onOpenCallback,
-                onMessageReceivedCallback,
-                currentFailure,
+                () -> {
+                    if (currentFailure == owner && current.getAsBoolean()) onOpenCallback.onOpen();
+                },
+                packets -> {
+                    if (currentFailure == owner) onMessageReceivedCallback.onMessageReceived(packets);
+                },
+                owner,
                 onSocketOpenedCallback,
                 sniHostName,
                 censorshipStrategy,
@@ -199,14 +218,14 @@ public class WebSocketClientWrapper {
         cachedAccessToken = null;
     }
 
-    private String getAccessToken() throws PVNClientException {
+    private String getAccessToken(int attempts) throws PVNClientException {
         LoginRequest loginRequest = new LoginRequest(
                 serverEntity.getUsername(),
                 serverEntity.getPassword()
         );
         String requestBody = new Gson().toJson(loginRequest);
 
-        for (int attempt = 1; attempt <= MAX_API_ATTEMPTS; attempt++) {
+        for (int attempt = 1; attempt <= attempts; attempt++) {
             if (isShutdown() || Thread.currentThread().isInterrupted()) {
                 throw new PVNClientException(ErrorCode.CONNECT_TO_SERVER_ERROR);
             }
@@ -229,8 +248,8 @@ public class WebSocketClientWrapper {
                     throw new PVNClientException(ErrorCode.ACCESS_TOKEN_ERROR);
                 }
             }
-            XLog.tag(getTag()).w("Access token request failed [attempt=%d/%d]", attempt, MAX_API_ATTEMPTS);
-            if (attempt < MAX_API_ATTEMPTS) {
+            XLog.tag(getTag()).w("Access token request failed [attempt=%d/%d]", attempt, attempts);
+            if (attempt < attempts) {
                 try {
                     Thread.sleep(300);
                 } catch (InterruptedException e) {

@@ -46,6 +46,24 @@ class DiagnosticExportTest {
         assertTrue(content.contains("lastRxAgoMs=-1"))
     }
 
+    @Test fun recoveryAndLifecycleIncludeOnlySafeMetadata() {
+        val records = listOf(
+            "lifecycle event=STOP source=HOME state=RECONNECTING",
+            "previous_exit timeMs=1 reason=3 status=0 importance=100",
+            "recovery action=REBUILD node=1 used=4",
+            "wait_caps network=CELLULAR notSuspended=false",
+            "channel_ready connection=1 node=3 index=2 sessionMs=540000 protected=true",
+            "first_rx connection=1 node=3 afterMs=271",
+            "package_event action=ADDED replacing=false listed=true connection=1",
+        )
+        val input = records + listOf("package_event package=private", "lifecycle phone=123",
+            "recovery token=private", "channel_ready address=private")
+        temp.newFile("2026-03-05.log").writeText(
+            input.joinToString("\n") { "2026-03-05 11:00:00.001|I|NetDiag|" + it },
+        )
+        assertEquals(records, export(24)!!.readLines().drop(1).map { it.substringAfterLast('|') })
+    }
+
     @Test fun rejectsEmptyAndOldData() {
         temp.newFile("2026-03-04.log").writeText("2026-03-04 11:59:59.999|I|NetDiag|app build=2\n")
         assertNull(export(24))

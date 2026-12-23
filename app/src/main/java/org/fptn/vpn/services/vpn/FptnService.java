@@ -154,6 +154,7 @@ public class FptnService extends VpnService {
     }
 
     static final class Session {
+        final RecoveryWindow recovery = new RecoveryWindow();
         volatile boolean cancelled;
         volatile boolean denied;
         boolean sessionEstablished;
@@ -350,7 +351,6 @@ public class FptnService extends VpnService {
 
     private final AtomicReference<FptnConnection> activeConnection = new AtomicReference<>();
     private final AtomicInteger nextConnectionId = new AtomicInteger(1);
-    private final AtomicInteger remainingFallbackBudget = new AtomicInteger(0);
 
     private ConnectivityManager.NetworkCallback networkWaitCallback;
     private volatile int pendingServerId = SELECTED_SERVER_ID_AUTO;
@@ -362,9 +362,6 @@ public class FptnService extends VpnService {
     private final Map<Integer, Long> bypassAddresses = new ConcurrentHashMap<>();
 
     private volatile boolean restoringSession = false;
-    // Number of reconnect attempts on the current server during a restore episode,
-    // before escalating to an all-server scan ("change server on connection loss").
-    private final AtomicInteger restoreRetryCount = new AtomicInteger(0);
 
     // Grace period to wait for a NET_CAPABILITY_VALIDATED network after it appears,
     // before attempting a connection anyway. Kept short so we never rely on Android's
@@ -507,49 +504,26 @@ public class FptnService extends VpnService {
         if (restoringSession && Objects.equals(exception.errorCode, ErrorCode.CONNECT_TO_SERVER_ERROR)) {
             int failedServerId = current.getServerEntity().getId();
             // Network dropped again — stay in the waiting loop rather than giving up.
-            if (!NetworkUtils.isOnline(connectivityManager)) {
+            if (!NetworkUtils.readyForRecovery(connectivityManager)) {
                 XLog.tag(TAG).i("Reconnect couldn't re-establish, offline — waiting for network [server=%d]",
                         failedServerId);
                 enterWaitingForNetwork(failedServerId, ticket);
                 return;
             }
-            // Finite attempts budget spent — the episode is over, report honestly.
-            if (remainingFallbackBudget.get() <= 0) {
-                XLog.tag(TAG).e("Reconnect: attempts budget exhausted — giving up");
+            int limit = SharedPrefUtils.getReconnectAttemptsCount(this);
+            int threshold = SharedPrefUtils.getAutoFallbackEnabled(this) && !current.getServerEntity().IsAuto()
+                    ? Math.min(SharedPrefUtils.getAutoFallbackThreshold(this), limit) : 0;
+            RecoveryWindow recovery = ticket.session.recovery;
+            RecoveryWindow.Action action = recovery.next(limit, threshold);
+            if (action == RecoveryWindow.Action.EXHAUSTED) {
                 disconnect(ticket, new PVNClientException(ErrorCode.RECONNECTING_FAILED));
                 showReconnectionFailedNotification(ticket);
-                return;
-            }
-            int attempt;
-            synchronized (tuns) {
-                if (!tuns.live(ticket)) return;
-                attempt = restoreRetryCount.incrementAndGet();
-            }
-            boolean autoFallbackEnabled = SharedPrefUtils.getAutoFallbackEnabled(this)
-                    && !current.getServerEntity().IsAuto();
-            int maxReconnectCount = SharedPrefUtils.getReconnectAttemptsCount(this);
-            int sameServerAttempts = autoFallbackEnabled
-                    ? Math.min(SharedPrefUtils.getAutoFallbackThreshold(this), maxReconnectCount)
-                    : maxReconnectCount;
-            // Give the current server a fair number of retries before switching servers.
-            // A single early failure (e.g. the link came up but isn't usable yet) must not
-            // escalate straight into an all-server scan and a terminal disconnect.
-            if (attempt <= sameServerAttempts) {
-                XLog.tag(TAG).i("Reconnect: attempt %d/%d on server %d failed — retrying same server",
-                        attempt, sameServerAttempts, failedServerId);
-                scheduleRestoreRetry(failedServerId, attempt, ticket);
-                return;
-            }
-            if (autoFallbackEnabled) {
-                XLog.tag(TAG).i("Reconnect: server %d exhausted after %d attempts — scanning for a working server",
-                        failedServerId, attempt);
+            } else if (action == RecoveryWindow.Action.SCAN) {
                 queueFallback(ticket);
-                return;
+            } else {
+                // Initial WebSocket setup failed. There is no working socket to resume.
+                scheduleRestoreRetry(failedServerId, recovery.used(), ticket);
             }
-            // Server-change disabled (or Auto server): honour the reconnect-attempts budget and stop.
-            XLog.tag(TAG).e("Reconnect: server %d unreachable after %d attempts and fallback disabled — giving up",
-                    failedServerId, attempt);
-            disconnect(ticket, exception);
             return;
         }
         disconnect(ticket, exception);
@@ -616,16 +590,64 @@ public class FptnService extends VpnService {
         tileService.startForegroundService(intent);
     }
 
-    public synchronized static void startToDisconnect(Context context) {
+    public enum StopSource { UNKNOWN, HOME, TILE, SETTINGS, NOTIFICATION }
+    private static final String STOP_SOURCE = "com.foxnet.app.stop_source";
+
+    public static void startToDisconnect(Context context) {
+        startToDisconnect(context, StopSource.UNKNOWN);
+    }
+
+    public synchronized static void startToDisconnect(Context context, StopSource source) {
         Intent intent = new Intent(context, FptnService.class);
         intent.setAction(ACTION_DISCONNECT);
+        intent.putExtra(STOP_SOURCE, source.name());
         context.startService(intent);
+    }
+
+    private static StopSource stopSource(Intent intent) {
+        String source = intent.getStringExtra(STOP_SOURCE);
+        for (StopSource known : StopSource.values()) {
+            if (known.name().equals(source)) return known;
+        }
+        return StopSource.UNKNOWN;
+    }
+
+    private final android.content.BroadcastReceiver packageObserver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            FptnConnection current = activeConnection.get();
+            if (current == null || intent.getData() == null) return;
+            String name = intent.getData().getSchemeSpecificPart();
+            String event = Intent.ACTION_PACKAGE_ADDED.equals(intent.getAction()) ? "ADDED"
+                    : Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction()) ? "REMOVED" : "REPLACED";
+            NetDiag.info("package_event action=%s replacing=%b listed=%b connection=%d",
+                    event, intent.getBooleanExtra(Intent.EXTRA_REPLACING, false),
+                    current.hasPackageRule(name), current.getConnectionId());
+        }
+    };
+    private boolean observingPackages;
+
+    private void observePackages() {
+        android.content.IntentFilter filter = new android.content.IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addDataScheme("package");
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageObserver, filter, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(packageObserver, filter);
+            observingPackages = true;
+        } catch (RuntimeException unavailable) {
+            NetDiag.info("lifecycle event=PACKAGE_OBSERVER_UNAVAILABLE");
+        }
     }
 
     @Override
     public void onCreate() {
         XLog.tag(TAG).i("Service created [manufacturer=%s, brand=%s, model=%s, sdk=%d]",
                 Build.MANUFACTURER, Build.BRAND, Build.MODEL, Build.VERSION.SDK_INT);
+
+        NetDiag.info("lifecycle event=CREATE");
+        observePackages();
 
         // Configure notification channels
         NotificationUtils.configureNotificationChannels(this);
@@ -641,8 +663,9 @@ public class FptnService extends VpnService {
         // pending intent for disconnect button in connected notification
         disconnectPendingIntent = PendingIntent.getService(this, 0,
                 new Intent(this, FptnService.class)
-                        .setAction(FptnService.ACTION_DISCONNECT),
-                PendingIntent.FLAG_IMMUTABLE);
+                        .setAction(FptnService.ACTION_DISCONNECT)
+                        .putExtra(STOP_SOURCE, StopSource.NOTIFICATION.name()),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         // pending intent for reconnect button in error notification
         reconnectPendingIntent = PendingIntent.getService(this, 0,
@@ -685,9 +708,6 @@ public class FptnService extends VpnService {
             PingSession.cancelActive();
             restoringSession = true;
             coldConnectAttempt = false;
-            // Fresh process: the episode budget field is still 0 — fund the recovery episode,
-            // otherwise the first escalation to a scan sees an exhausted budget and dies.
-            remainingFallbackBudget.set(SharedPrefUtils.getReconnectAttemptsCount(this));
             startConnectionAttempt(SELECTED_SERVER_ID_AUTO, ticket);
             return START_NOT_STICKY;
         }
@@ -703,7 +723,6 @@ public class FptnService extends VpnService {
             if (ticket == null) return tuns.current.session.cancelled ? START_NOT_STICKY : START_STICKY;
             pendingStopReason = null;
             restoringSession = false;
-            restoreRetryCount.set(0);
             restoreHandler.removeCallbacksAndMessages(null);
             PingSession.cancelActive();
             coldConnectAttempt = true;
@@ -711,9 +730,8 @@ public class FptnService extends VpnService {
             serviceStateMutableLiveData.setValue(FptnServiceState.FAKE_CONNECTING);
             startForegroundWithNotification(getString(R.string.connecting));
 
-            if (!NetworkUtils.isOnline(connectivityManager)) {
+            if (!NetworkUtils.readyForRecovery(connectivityManager)) {
                 XLog.tag(TAG).i("No internet — entering WAITING_FOR_NETWORK state");
-                remainingFallbackBudget.set(SharedPrefUtils.getReconnectAttemptsCount(this));
                 pendingServerId = intent.getIntExtra(SELECTED_SERVER, SELECTED_SERVER_ID_AUTO);
                 updateNotificationWithMessage(getString(R.string.waiting_for_network), "", () -> tuns.live(ticket));
                 postState(ticket, FptnServiceState.builder()
@@ -727,6 +745,7 @@ public class FptnService extends VpnService {
         } else if (ACTION_DISCONNECT.equals(intent.getAction()) && (isActiveState || !tuns.current.terminal)) {
             Session stop = cancelSession(false, ACTION_DISCONNECT);
             if (stop == null) return START_NOT_STICKY;
+            NetDiag.info("lifecycle event=STOP source=%s state=%s", stopSource(intent).name(), currentState.name());
             XLog.tag(TAG).i("DISCONNECT command accepted");
 
             Future<?> pending = submittedConnectionAttempt;
@@ -771,6 +790,7 @@ public class FptnService extends VpnService {
 
     @Override
     public void onRevoke() {
+        NetDiag.info("lifecycle event=REVOKE");
         String revoked = getString(R.string.disconnect_reason_vpn_revoked);
         Session stop = cancelSession(false, revoked);
         if (stop == null) return;
@@ -783,6 +803,15 @@ public class FptnService extends VpnService {
     @Override
     public void onDestroy() {
         Session stop = cancelSession(true, null);
+        NetDiag.info("lifecycle event=DESTROY");
+        if (observingPackages) {
+            observingPackages = false;
+            try {
+                unregisterReceiver(packageObserver);
+            } catch (IllegalArgumentException alreadyRemoved) {
+                NetDiag.info("lifecycle event=PACKAGE_OBSERVER_REMOVED");
+            }
+        }
         closeNetworkCallback();
         XLog.tag(TAG).i("Service destroyed [state=%s]", serviceStateMutableLiveData.getValue().getConnectionState());
 
@@ -1063,8 +1092,6 @@ public class FptnService extends VpnService {
         if (!tuns.live(ticket)) return;
         XLog.tag(TAG).i("Network offline — entering WAITING_FOR_NETWORK [pendingServerId=%d]", serverId);
         restoringSession = true;
-        // A genuine network-loss episode gives the server a fresh set of retries once it returns.
-        restoreRetryCount.set(0);
         // Drop ALL pending restore work: a delayed same-server retry firing while we sit in
         // WAITING_FOR_NETWORK would attempt offline and churn for nothing.
         restoreHandler.removeCallbacksAndMessages(null);
@@ -1085,27 +1112,28 @@ public class FptnService extends VpnService {
         Runnable grace = () -> proceedFromWait(ticket);
         proceedAfterGraceRunnable = grace;
         networkWaitCallback = new ConnectivityManager.NetworkCallback() {
+            // Track each physical candidate separately. A suspended SIM must neither
+            // release the wait nor suppress a healthy Wi-Fi network. No polling.
+            private final Set<Network> pending = new java.util.HashSet<>();
+
             @Override
-            public void onAvailable(@NonNull Network network) {
-                NetworkCapabilities caps = connectivityManager.getNetworkCapabilities(network);
-                if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                    XLog.tag(TAG).i("Network available and validated — resuming connection");
+            public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
+                if (!tuns.live(ticket) || waitProceeded.get()) return;
+                NetDiag.info("wait_caps %s", NetDiag.capabilities(caps));
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        || NetworkUtils.cellularSuspended(caps)) {
+                    onLost(network);
+                } else if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                     proceedFromWait(ticket);
-                } else {
-                    // The link is up but Android hasn't validated it yet. Don't block on validation —
-                    // it is frequently unreachable under censorship. Wait a short grace period for
-                    // validation to arrive (onCapabilitiesChanged), then attempt anyway.
-                    XLog.tag(TAG).i("Network available but not yet validated — attempting in up to %dms", VALIDATED_GRACE_PERIOD_MS);
+                } else if (pending.add(network) && pending.size() == 1) {
+                    // Android validation can be unavailable on otherwise usable networks.
                     restoreHandler.postDelayed(grace, VALIDATED_GRACE_PERIOD_MS);
                 }
             }
 
             @Override
-            public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
-                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                    XLog.tag(TAG).i("Network validated — resuming connection");
-                    proceedFromWait(ticket);
-                }
+            public void onLost(@NonNull Network network) {
+                if (pending.remove(network) && pending.isEmpty()) restoreHandler.removeCallbacks(grace);
             }
         };
         connectivityManager.registerNetworkCallback(NetworkUtils.createNetworkRequest(), networkWaitCallback);
@@ -1147,6 +1175,10 @@ public class FptnService extends VpnService {
         XLog.tag(TAG).i("Restore: retrying server %d in %ds [attempt %d]", failedServerId, delaySeconds, attempt);
         restoreHandler.postDelayed(() -> {
             if (restoringSession && tuns.live(ticket)) {
+                if (!NetworkUtils.readyForRecovery(connectivityManager)) {
+                    enterWaitingForNetwork(failedServerId, ticket);
+                    return;
+                }
                 startConnectionAttempt(failedServerId, ticket);
             }
         }, delaySeconds * 1000L);
@@ -1242,10 +1274,15 @@ public class FptnService extends VpnService {
                         // user-initiated connect is allowed to fail hard.
                         if (restoringSession) {
                             XLog.tag(TAG).w("Auto-select failed during reconnect: %s — continuing recovery", e.getMessage());
-                            if (!NetworkUtils.isOnline(connectivityManager)) {
+                            if (!NetworkUtils.readyForRecovery(connectivityManager)) {
                                 enterWaitingForNetwork(SELECTED_SERVER_ID_AUTO, ticket);
                             } else {
-                                queueFallback(ticket);
+                                int limit = SharedPrefUtils.getReconnectAttemptsCount(this);
+                                if (ticket.session.recovery.next(limit, 1) == RecoveryWindow.Action.EXHAUSTED) {
+                                    disconnect(ticket, e);
+                                } else {
+                                    queueFallback(ticket);
+                                }
                             }
                             return;
                         }
@@ -1254,7 +1291,6 @@ public class FptnService extends VpnService {
                             // Match an initially offline start, without entering restore or extending its budget.
                             if (!tuns.live(ticket)) return;
                             pendingServerId = SELECTED_SERVER_ID_AUTO;
-                            remainingFallbackBudget.set(SharedPrefUtils.getReconnectAttemptsCount(this));
                             postState(ticket, FptnServiceState.builder()
                                     .connectionState(ConnectionState.WAITING_FOR_NETWORK).build(),
                                     getString(R.string.waiting_for_network), "");
@@ -1289,13 +1325,10 @@ public class FptnService extends VpnService {
         switch (connectionState) {
             case CONNECTING -> postState(ticket, FptnServiceState.FAKE_CONNECTING, null, null);
             case CONNECTED -> {
-                int attempts = SharedPrefUtils.getReconnectAttemptsCount(this);
                 synchronized (tuns) {
                     if (!tuns.opened(ticket, generation)) return;
-                    // Retire the restore episode only for the W observed by this open.
+                    // Ownership is live immediately. A short open does not refill the retry budget.
                     restoringSession = false;
-                    restoreRetryCount.set(0);
-                    remainingFallbackBudget.set(attempts);
                     restoreHandler.removeCallbacksAndMessages(null);
                     coldConnectAttempt = false;
                 }
@@ -1355,30 +1388,10 @@ public class FptnService extends VpnService {
 
     private void connect(ServerEntity serverEntity, String sniHostname, String preFetchedToken, Ticket ticket) throws UnknownHostException {
         if (!tuns.live(ticket)) return;
-        // A cold connect opens a new episode with the full configured budget. During a restore
-        // episode the remaining budget carries over, so the configured attempts count is honoured
-        // across same-server retries, scans and handoffs. <= 0 means uninitialised (fresh process
-        // restarted by the OS mid-episode) — start a full episode then.
-        if (!restoringSession || remainingFallbackBudget.get() <= 0) {
-            remainingFallbackBudget.set(SharedPrefUtils.getReconnectAttemptsCount(this));
-        }
-        int budget = remainingFallbackBudget.get();
-        boolean autoFallbackEnabled = SharedPrefUtils.getAutoFallbackEnabled(this);
-        int fallbackThreshold = (autoFallbackEnabled && !serverEntity.IsAuto())
-                ? Math.min(SharedPrefUtils.getAutoFallbackThreshold(this), budget) : 0;
-        connectInternal(serverEntity, sniHostname, preFetchedToken, budget, fallbackThreshold, ticket);
-    }
-
-    private void connectWithRemainingAttempts(ServerEntity serverEntity, String sniHostname, String preFetchedToken, Ticket ticket) throws UnknownHostException {
-        if (!tuns.live(ticket)) return;
-        // Handoff after a scan: continue the episode on the REMAINING budget. Resetting it here
-        // (the old behaviour) made the drop→scan→handoff cycle unbounded for finite attempt
-        // counts — the budget refilled to max on every handoff.
-        int budget = Math.max(1, remainingFallbackBudget.get());
-        boolean autoFallbackEnabled = SharedPrefUtils.getAutoFallbackEnabled(this);
-        int fallbackThreshold = (autoFallbackEnabled && !serverEntity.IsAuto())
-                ? Math.min(SharedPrefUtils.getAutoFallbackThreshold(this), budget) : 0;
-        connectInternal(serverEntity, sniHostname, preFetchedToken, budget, fallbackThreshold, ticket);
+        int limit = SharedPrefUtils.getReconnectAttemptsCount(this);
+        int threshold = SharedPrefUtils.getAutoFallbackEnabled(this) && !serverEntity.IsAuto()
+                ? Math.min(SharedPrefUtils.getAutoFallbackThreshold(this), limit) : 0;
+        connectInternal(serverEntity, sniHostname, preFetchedToken, limit, threshold, ticket);
     }
 
     private void connectInternal(ServerEntity serverEntity, String sniHostname, String preFetchedToken, int maxReconnectCount, int fallbackThreshold, Ticket ticket) throws UnknownHostException {
@@ -1407,9 +1420,9 @@ public class FptnService extends VpnService {
         }
 
         ConnectionStrategy connectionStrategy = SharedPrefUtils.getConnectionStrategy(this);
-        NetDiag.info("policy maxRetries=%d fallbackThreshold=%d retryDelaySec=%d watchIp=%b watchNetwork=%b",
+        NetDiag.info("policy maxRetries=%d fallbackThreshold=%d retryDelaySec=%d watchIp=%b watchNetwork=%b strategy=%s",
                 maxReconnectCount, fallbackThreshold, delayBetweenAttempts,
-                reconnectOnChangeIPEnabled, reconnectOnChangeNetworkTypeEnabled);
+                reconnectOnChangeIPEnabled, reconnectOnChangeNetworkTypeEnabled, connectionStrategy.name());
 
         PerAppVpnMode perAppVpnMode = SharedPrefUtils.getPerAppVPNMode(this);
         List<AppInfo> appInfos = new ArrayList<>();
@@ -1493,6 +1506,20 @@ public class FptnService extends VpnService {
         if (tuns.live(installed)) connection.start();
     }
 
+    void rebuildCurrentServer(FptnConnection sender) {
+        Ticket from = tuns.current;
+        if (!tuns.live(from) || from.owner != sender.getConnectionId() || activeConnection.get() != sender) return;
+        int serverId = sender.getServerEntity().getId();
+        // Keep ownership and the temporary blocking TUN throughout the handoff.
+        // Never translate recovery to a user STOP, even if the new attempt fails.
+        Ticket next = setActiveConnection(from, null);
+        if (!tuns.live(next)) return;
+        restoringSession = true;
+        NetDiag.info("recovery action=REBUILD node=%d used=%d", serverId, next.session.recovery.used());
+        if (NetworkUtils.readyForRecovery(connectivityManager)) startConnectionAttempt(serverId, next);
+        else enterWaitingForNetwork(serverId, next);
+    }
+
     private void queueFallback(Ticket from) {
         Ticket ticket = setActiveConnection(from, null);
         if (tuns.live(ticket)) {
@@ -1510,28 +1537,19 @@ public class FptnService extends VpnService {
             if (bypassCensorshipMethod == BypassCensorshipMethod.SNI_REALITY) {
                 sniSpoofingMode = SharedPrefUtils.getSniSpoofingMode(this);
             }
-            int fallbackThreshold = SharedPrefUtils.getAutoFallbackThreshold(this);
-            int delayBetweenAttempts = SharedPrefUtils.getDelayBetweenReconnect(this);
-
-            // Deduct the cost of reconnects that triggered this fallback (once)
-            int remainingBudget = remainingFallbackBudget.addAndGet(-fallbackThreshold);
-            if (remainingBudget <= 0) {
-                XLog.tag(TAG).e("Fallback: reconnection budget exhausted");
-                disconnect(ticket, new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE));
-                return;
-            }
-
+            int delayBetweenAttempts = Math.max(1, SharedPrefUtils.getDelayBetweenReconnect(this));
+            RecoveryWindow recovery = ticket.session.recovery;
             int maxReconnectCount = SharedPrefUtils.getReconnectAttemptsCount(this);
             while (tuns.live(ticket) && !Thread.currentThread().isInterrupted()) {
                 // Offline: scanning 52 servers every second is pointless and drains the battery
                 // (inviting an OEM process kill). Park in WAITING_FOR_NETWORK and resume via the
                 // network callback instead.
-                if (!NetworkUtils.isOnline(connectivityManager)) {
+                if (!NetworkUtils.readyForRecovery(connectivityManager)) {
                     XLog.tag(TAG).i("Fallback: network offline — suspending scan, waiting for network");
                     enterWaitingForNetwork(SELECTED_SERVER_ID_AUTO, ticket);
                     return;
                 }
-                int currentAttempt = maxReconnectCount - remainingFallbackBudget.get() + 1;
+                int currentAttempt = recovery.used();
                 String errorMessage = getString(R.string.try_number_fallback) + currentAttempt;
                 postState(ticket, FptnServiceState.builder()
                         .connectionState(ConnectionState.RECONNECTING)
@@ -1549,7 +1567,7 @@ public class FptnService extends VpnService {
                         throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
                     }
                     XLog.tag(TAG).i("Fallback: selected [id=%d, name=%s] with %d scan budget remaining",
-                            server.getId(), server.getName(), remainingFallbackBudget.get());
+                            server.getId(), server.getName(), maxReconnectCount - recovery.used());
                     setSelectedServer(server.getId());
                     // Handoff from scan to a full connection attempt. The login probe passed, but
                     // the full establish (TUN + DNS + WebSocket) can still fail. Keep the session
@@ -1557,8 +1575,7 @@ public class FptnService extends VpnService {
                     // terminal disconnect — otherwise a single handoff miss kills the service even
                     // with unlimited reconnect attempts configured.
                     restoringSession = true;
-                    restoreRetryCount.set(0);
-                    connectWithRemainingAttempts(server, sniHostname, loginResult.getAccessToken(), ticket);
+                    connect(server, sniHostname, loginResult.getAccessToken(), ticket);
                     return;
                 } catch (PVNClientException scanException) {
                     if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
@@ -1566,11 +1583,8 @@ public class FptnService extends VpnService {
                         disconnect(ticket, scanException);
                         return;
                     }
-                    int remaining = remainingFallbackBudget.addAndGet(-1);
-                    XLog.tag(TAG).e("Fallback: scan failed [%s], remaining budget=%d — retrying after %ds",
-                            scanException.getMessage(), remaining, delayBetweenAttempts);
-                    if (remaining <= 0) {
-                        XLog.tag(TAG).e("Fallback: reconnection budget exhausted");
+                    // The initial scan is charged when the threshold is reached.
+                    if (recovery.next(maxReconnectCount, 1) == RecoveryWindow.Action.EXHAUSTED) {
                         disconnect(ticket, new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE));
                         return;
                     }
@@ -1738,7 +1752,6 @@ public class FptnService extends VpnService {
 
         // Cancel any pending restore work so a scheduled retry can't resurrect a torn-down session.
         restoringSession = false;
-        restoreRetryCount.set(0);
         restoreHandler.removeCallbacksAndMessages(null);
         // Stop an in-flight scan/connect task too — otherwise it can outlive this disconnect
         // and re-establish a session nobody asked for. Self-cancel (when disconnect runs inside

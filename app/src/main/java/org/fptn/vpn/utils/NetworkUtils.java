@@ -218,6 +218,24 @@ public class NetworkUtils {
         }
     }
 
+    /** A mobile call can suspend data while INTERNET and the IP stay assigned. */
+    public static boolean cellularSuspended(NetworkCapabilities caps) {
+        return android.os.Build.VERSION.SDK_INT >= 28 && caps != null
+                && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED);
+    }
+
+    public static boolean readyForRecovery(ConnectivityManager manager) {
+        return Optional.ofNullable(manager.getActiveNetwork())
+                .map(manager::getNetworkCapabilities)
+                .map(caps -> caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && !cellularSuspended(caps))
+                .orElse(false);
+    }
+
     public static boolean isOnline(ConnectivityManager connectivityManager) {
         return Optional.ofNullable(connectivityManager.getActiveNetwork())
                 .map(connectivityManager::getNetworkCapabilities)

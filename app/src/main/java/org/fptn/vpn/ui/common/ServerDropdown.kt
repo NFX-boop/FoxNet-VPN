@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -27,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -35,7 +36,8 @@ import com.foxnet.app.R
 import com.foxnet.app.database.entity.ServerEntity
 import com.foxnet.app.utils.FavoriteServer
 
-/** Home owns the scroll range. A popup could flip above the button or cover the navigation. */
+/** Keep the selector anchored below the button and scroll only the bounded rows. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun HomeServerDropdown(
     servers: List<ServerEntity>,
@@ -66,32 +68,34 @@ fun HomeServerDropdown(
             ServerRow(server = servers.firstOrNull { it.id == selected.id } ?: selected)
         }
         if (enabled && expanded) {
-            val first = remember { BringIntoViewRequester() }
-            var placed by remember { mutableStateOf(false) }
-            if (placed) LaunchedEffect(first) { first.bringIntoView() }
             Column(
                 Modifier.fillMaxWidth().padding(top = 4.dp)
+                    .heightIn(max = 254.dp)
                     .clip(RoundedCornerShape(20.dp)).background(Color(0xFF242C39))
-                    .padding(vertical = 4.dp),
+                    .verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
             ) {
                 servers.forEachIndexed { index, server ->
                     if (index > 0) {
                         HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Color(0xFF354052))
                     }
-                    val reveal = if (index == 0) {
-                        Modifier.bringIntoViewRequester(first).onSizeChanged { placed = true }
-                    } else Modifier
-                    val key = directory.keyFor(server)
+                    val key = if (server.IsAuto()) null else directory.keyFor(server)
+                    val isFavorite = key != null && favorite?.id == server.id
+                    val label = stringResource(
+                        if (isFavorite) R.string.server_unset_favorite else R.string.server_set_favorite,
+                    )
                     ServerRow(
                         server = server,
                         inMenu = true,
                         selected = server.id == selected.id,
-                        favorite = favorite?.id == server.id,
-                        onToggleFavorite = key?.let { { onToggleFavorite(server, it) } },
-                        modifier = reveal.fillMaxWidth().clickable {
-                            expanded = false
-                            onSelect(server)
-                        }.padding(horizontal = 12.dp),
+                        favorite = isFavorite,
+                        modifier = Modifier.fillMaxWidth().combinedClickable(
+                            onClick = {
+                                expanded = false
+                                onSelect(server)
+                            },
+                            onLongClickLabel = if (key == null) null else label,
+                            onLongClick = if (key == null) null else { { onToggleFavorite(server, key) } },
+                        ).padding(horizontal = 12.dp),
                     )
                 }
             }

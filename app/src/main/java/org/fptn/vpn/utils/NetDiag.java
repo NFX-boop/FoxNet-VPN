@@ -37,6 +37,8 @@ public final class NetDiag {
                 + " cell=" + caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
                 + " vpn=" + caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 + " internet=" + caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                + " notSuspended=" + (android.os.Build.VERSION.SDK_INT < 28 ? "unknown"
+                        : Boolean.toString(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)))
                 + " validated=" + caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
     }
 }

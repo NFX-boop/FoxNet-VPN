@@ -492,7 +492,7 @@ fun ExperimentalSettingsScreen(
                         killSwitchEnabled = it
                         SharedPrefUtils.saveKillSwitchEnabled(context, it)
                         if (!it && FptnTileService.getServiceStateMutableLiveData().value == ConnectionState.BLOCKED) {
-                            FptnService.startToDisconnect(context)
+                            FptnService.startToDisconnect(context, FptnService.StopSource.SETTINGS)
                         }
                     },
                 )

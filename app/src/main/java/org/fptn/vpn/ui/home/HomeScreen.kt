@@ -289,7 +289,7 @@ fun HomeScreen(
             }
             continueManualConnect()
         } else if (connectionState.isActiveState) {
-            FptnService.startToDisconnect(context)
+            FptnService.startToDisconnect(context, FptnService.StopSource.HOME)
         }
     }
 
@@ -542,21 +542,31 @@ fun HomeScreen(
                 // at the same bias-determined position either way.
                 var timerHeight by remember { mutableStateOf(0.dp) }
                 var updateBannerHeight by remember { mutableStateOf(0.dp) }
-                val spacerHeight = ((availableHeight - buttonSize) * verticalBias - timerHeight)
-                    .coerceAtLeast(0.dp)
-
+                // Reserve the same space with the menu open and closed. Only its rows
+                // can scroll. Keep the existing separate scroll for connected statistics.
+                val viewport = (availableHeight - updateBannerHeight).coerceAtLeast(0.dp)
+                val compact = !showConnectedUi && viewport < 320.dp
+                val timerSpace = if (compact) 0.dp else timerHeight
+                val reserve = (if (compact) 112.dp else 164.dp) + 32.dp * density.fontScale
+                val actualButton = if (showConnectedUi) buttonSize else
+                    minOf(buttonSize, (viewport - timerSpace - reserve).coerceAtLeast(48.dp))
+                val preferred = ((availableHeight - buttonSize) * verticalBias - timerSpace).coerceAtLeast(0.dp)
+                val spacerHeight = if (showConnectedUi) preferred else
+                    minOf(preferred, (viewport - timerSpace - actualButton - reserve).coerceAtLeast(0.dp))
+                val statsScroll = rememberScrollState()
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(bottom = updateBannerHeight)
-                        .verticalScroll(rememberScrollState()),
+                        .then(if (showConnectedUi) Modifier.verticalScroll(statsScroll) else Modifier),
                 ) {
                     Spacer(modifier = Modifier.height(spacerHeight))
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .then(if (compact) Modifier.height(0.dp) else Modifier)
                             .alpha(if (showConnectedUi) 1f else 0f)
                             .then(if (showConnectedUi) Modifier else Modifier.semantics { hideFromAccessibility() })
                             .onSizeChanged { size -> timerHeight = with(density) { size.height.toDp() } },
@@ -570,7 +580,7 @@ fun HomeScreen(
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .size(buttonSize)
+                            .size(actualButton)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -631,8 +641,9 @@ fun HomeScreen(
                             enabled = !activeState,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .weight(1f, fill = false)
                                 .heightIn(min = 36.dp)
-                                .padding(top = 16.dp),
+                                .padding(top = if (compact) 4.dp else 16.dp),
                         )
                     }
 

@@ -114,6 +114,8 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     private final long createdMs = SystemClock.elapsedRealtime();
     private final AtomicLong openedMs = new AtomicLong();
     private volatile long lastInboundMs;
+    private final AtomicLong firstRxPending = new AtomicLong();
+    private final AtomicInteger readyChannels = new AtomicInteger();
     private int shortSessions;
     // Accessed only from the existing 1 s speed scheduler.
     private long sampleAtMs;
@@ -452,6 +454,14 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         return false;
     }
 
+    boolean hasPackageRule(String name) {
+        if (name == null) return false;
+        for (AppInfo info : appInfos) {
+            if (name.equals(info.getPackageName())) return true;
+        }
+        return false;
+    }
+
     private void configurePerAppMode(VpnService.Builder builder) throws PVNClientException {
         boolean onlyAllowed = perAppVpnMode == PerAppVpnMode.ONLY_ALLOWED;
         boolean denyAll = onlyAllowed && appInfos.isEmpty();
@@ -677,6 +687,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         if (!service.tuns.working(service.tuns.current, generation)) return;
         long opened = SystemClock.elapsedRealtime();
         openedMs.set(opened);
+        firstRxPending.set(opened);
         NetDiag.info("ws_open connection=%d node=%d retry=%d sessionMs=%d", connectionId,
                 serverEntity.getId(), reconnectCount.get(), opened - createdMs);
         reconnectCount.set(0);
@@ -710,7 +721,14 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
             // Counted once per batch: both are hot on the receive path.
             downloadRate.update(written);
             totalDownloadBytes.addAndGet(written);
-            if (written > 0) lastInboundMs = SystemClock.elapsedRealtime();
+            if (written > 0) {
+                lastInboundMs = SystemClock.elapsedRealtime();
+                long start = firstRxPending.get();
+                if (start != 0 && firstRxPending.compareAndSet(start, 0)) {
+                    NetDiag.info("first_rx connection=%d node=%d afterMs=%d", connectionId,
+                            serverEntity.getId(), Math.max(0, lastInboundMs - start));
+                }
+            }
         } catch (Exception e) {
             XLog.tag(TAG).w("[id=%d] Failed to write packet batch to TUN after %d bytes: %s",
                     connectionId, written, e.getMessage());
@@ -719,6 +737,8 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     }
 
     public void onConnectionFailure() {
+        var ticket = service.tuns.current;
+        if (ticket.owner != connectionId || !service.tuns.live(ticket) || shutdownStarted.get()) return;
         var generation = working;
         boolean tunValid = generation != null && isTunInterfaceValid(generation.descriptor);
         long now = SystemClock.elapsedRealtime();
@@ -726,6 +746,11 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         long alive = opened == 0 ? -1 : Math.max(0, now - opened);
         if (alive >= 0) shortSessions = alive <= 30000 ? shortSessions + 1 : 0;
         long last = lastInboundMs;
+        firstRxPending.set(0);
+        RecoveryWindow recovery = ticket.session.recovery;
+        if (recovery.finishIfStable(alive, opened != 0 && last >= opened)) {
+            NetDiag.info("recovery action=STABLE connection=%d openMs=%d", connectionId, alive);
+        }
         NetDiag.info("ws_failed connection=%d node=%d openMs=%d shortStreak=%d lastRxAgoMs=%d tunValid=%b retry=%d %s",
                 connectionId, serverEntity.getId(), alive, shortSessions, last == 0 ? -1 : Math.max(0, now - last),
                 tunValid, reconnectCount.get(), NetDiag.network(connectivityManager));
@@ -749,23 +774,33 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         webSocketClient.stopWebSocket();
         try {
             onFailureScheduledTask = scheduler.scheduleWithFixedDelay(() -> {
+                if (!isCurrentAttempt()) {
+                    cancelReconnectTask();
+                    return;
+                }
                 if (webSocketClient.isStarted()) {
                     XLog.tag(TAG).i("[id=%d] WebSocket already reconnected by native layer — cancelling Java retry", connectionId);
                     cancelReconnectTask();
                     return;
                 }
-                if (!NetworkUtils.isOnline(connectivityManager)) {
+                if (!NetworkUtils.readyForRecovery(connectivityManager)) {
                     XLog.tag(TAG).i("[id=%d] No internet — suspending reconnect, entering WAITING_FOR_NETWORK", connectionId);
                     cancelReconnectTask();
                     service.enterWaitingForNetwork(serverEntity.getId(), connectionId);
                     return;
                 }
-                int currentCount = reconnectCount.incrementAndGet();
-                NetDiag.info("retry connection=%d node=%d attempt=%d max=%d threshold=%d",
-                        connectionId, serverEntity.getId(), currentCount, maxReconnectCount, fallbackThreshold);
+                RecoveryWindow.Action action = recovery.next(maxReconnectCount, fallbackThreshold);
+                int currentCount = recovery.used();
+                reconnectCount.set(currentCount);
+                NetDiag.info("retry connection=%d node=%d attempt=%d max=%d threshold=%d action=%s",
+                        connectionId, serverEntity.getId(), currentCount, maxReconnectCount, fallbackThreshold, action.name());
                 XLog.tag(TAG).i("[id=%d] Reconnecting [attempt %d/%d]", connectionId, currentCount, maxReconnectCount);
-                if (!currentThread.isInterrupted() && isTunInterfaceValid(workingDescriptor()) && currentCount <= maxReconnectCount) {
-                    if (fallbackThreshold > 0 && currentCount >= fallbackThreshold) {
+                if (!currentThread.isInterrupted() && isTunInterfaceValid(workingDescriptor()) && action != RecoveryWindow.Action.EXHAUSTED) {
+                    if (action == RecoveryWindow.Action.REBUILD) {
+                        service.rebuildCurrentServer(this);
+                        return;
+                    }
+                    if (action == RecoveryWindow.Action.SCAN) {
                         XLog.tag(TAG).i("[id=%d] Fallback triggered [attempt %d/%d] — requesting automatic server selection",
                                 connectionId, currentCount, fallbackThreshold);
                         sendExceptionToService(new PVNClientException(ErrorCode.FALLBACK_TO_ALL_SERVERS));
@@ -774,7 +809,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                     }
                     try {
                         sendConnectionStateToService(ConnectionState.RECONNECTING, currentCount);
-                        webSocketClient.startWebSocket(this::isCurrentAttempt);
+                        webSocketClient.startWebSocket(this::isCurrentAttempt, action == RecoveryWindow.Action.LOGIN);
                         cancelReconnectTask();
                     } catch (PVNClientException e) {
                         if (e.errorCode == ErrorCode.ACCESS_TOKEN_ERROR) {
@@ -866,7 +901,11 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     }
 
     private void protectSocket(int fd) {
-        if (!service.protect(fd)) {
+        boolean protectedSocket = service.protect(fd);
+        NetDiag.info("channel_ready connection=%d node=%d index=%d sessionMs=%d protected=%b",
+                connectionId, serverEntity.getId(), readyChannels.incrementAndGet(),
+                SystemClock.elapsedRealtime() - createdMs, protectedSocket);
+        if (!protectedSocket) {
             XLog.tag(TAG).w("[id=%d] VpnService.protect failed [fd=%d]", connectionId, fd);
         }
     }

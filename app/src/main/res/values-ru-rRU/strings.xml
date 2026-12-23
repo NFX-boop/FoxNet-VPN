@@ -379,6 +379,8 @@
     <string name="custom_dns_field_example">Например, 8.8.8.8</string>
     <string name="server_premium_badge">Premium</string>
     <string name="server_selected">Выбранный сервер</string>
+    <string name="server_set_favorite">Сделать избранным</string>
+    <string name="server_unset_favorite">Убрать из избранного</string>
     <string name="server_favorite">Приоритетный сервер, %1$s</string>
     <string name="server_latency_ms">%1$d мс</string>
     <string name="server_latency_unknown">Нет результата проверки</string>

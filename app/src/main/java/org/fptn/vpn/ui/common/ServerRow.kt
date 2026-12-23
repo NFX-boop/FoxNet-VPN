@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -25,7 +24,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +70,6 @@ fun ServerRow(
     inMenu: Boolean = false,
     selected: Boolean = false,
     favorite: Boolean? = null,
-    onToggleFavorite: (() -> Unit)? = null,
 ) {
     val auto = server.IsAuto()
     val title: @Composable RowScope.() -> Unit = {
@@ -97,19 +94,13 @@ fun ServerRow(
             Text("✓", color = Secondary, fontSize = 15.sp,
                 modifier = Modifier.semantics { contentDescription = description })
         }
-        if (!auto && favorite != null) {
-            val label = stringResource(R.string.server_favorite, server.name.orEmpty())
-            Box(
-                Modifier.size(48.dp)
-                    .toggleable(value = favorite, enabled = onToggleFavorite != null, role = Role.Checkbox,
-                        onValueChange = { onToggleFavorite?.invoke() })
-                    .semantics { contentDescription = label },
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(painterResource(R.drawable.ic_server_crown_20), null,
-                    colorFilter = ColorFilter.tint(if (favorite) Secondary else Hint),
-                    modifier = Modifier.size(20.dp))
-            }
+        if (!auto && favorite == true) {
+            Image(
+                painterResource(R.drawable.ic_server_crown_20),
+                contentDescription = stringResource(R.string.server_favorite, server.name.orEmpty()),
+                colorFilter = ColorFilter.tint(Secondary),
+                modifier = Modifier.size(20.dp),
+            )
         }
         if (!auto) PingLabel(server.pingMs)
     }
@@ -124,7 +115,7 @@ fun ServerRow(
         }
     } else {
         BoxWithConstraints(row) {
-            if (maxWidth < (160 + 180 * LocalDensity.current.fontScale).dp) {
+            if (maxWidth < (130 + 165 * LocalDensity.current.fontScale).dp) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = spacing, content = title)

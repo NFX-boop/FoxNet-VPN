@@ -12,13 +12,14 @@ import java.util.Locale
 internal object DiagnosticExport {
     private val source = Regex("""(\d{4}-\d{2}-\d{2})\.log(?:\.bak[.]?(\d*)|\.(\d+))?""")
     private val events = setOf(
+        "lifecycle", "previous_exit", "package_event", "recovery", "wait_caps", "channel_ready", "first_rx",
         "app", "candidate", "connect_start", "default_lost", "capabilities", "link", "wait_network", "connect_node",
         "state", "policy", "disconnect", "auto_start", "auto_probe", "auto_result", "auto_failed",
         "auto_selected", "auto_cancelled", "auto_timeout", "api", "api_cached", "api_invalid",
         "ping_start", "ping_result", "session_start", "tun_ready", "traffic", "ws_open", "ws_failed", "retry",
     )
     private val diagnostic = Regex("""[a-z_]+(?: [A-Za-z0-9_=-]+)*""")
-    private val forbidden = Regex("""(?i)(?:token|password|secret|username|domain|ssid|host|address|body)=""")
+    private val forbidden = Regex("""(?i)(?:token|password|secret|username|domain|ssid|host|address|body|package|phone|number)=""")
     private val legacyTags = setOf("FptnService", "FptnConnection", "SpeedTestUtils")
     private val legacy = Regex(
         """State transition -> [A-Z_]+(?: \[attempt \d+])?|DISCONNECT REASON: explicit STOP|""" +
