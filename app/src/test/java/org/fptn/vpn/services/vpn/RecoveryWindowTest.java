@@ -5,6 +5,102 @@ import static org.junit.Assert.*;
 import static com.foxnet.app.services.vpn.RecoveryWindow.Action.*;
 
 public class RecoveryWindowTest {
+    @Test public void autoRemainsAutoAfterResolvingAndResumingANode() {
+        RecoveryWindow w = new RecoveryWindow();
+        assertTrue(w.selectOnce(null));
+        assertFalse(w.selectOnce(1));
+        assertTrue(w.pinnedServer() == null);
+        assertEquals(15, w.threshold(true, 15, 35));
+        assertEquals(SCAN, w.nextRestore(35, 15, true));
+        assertEquals(1, w.used());
+        assertFalse(w.selectOnce(7));
+        assertTrue(w.finishIfStable(45_000, true));
+        assertEquals(15, w.threshold(true, 15, 35));
+    }
+
+    @Test public void manualAndFavoriteStayPinnedEvenWithFallbackEnabled() {
+        RecoveryWindow w = new RecoveryWindow();
+        assertTrue(w.selectOnce(7));
+        assertFalse(w.selectOnce(null));
+        assertFalse(w.selectOnce(1));
+        assertEquals(Integer.valueOf(7), w.pinnedServer());
+        assertEquals(0, w.threshold(true, 3, 5));
+        for (int i = 0; i < 5; i++) assertNotEquals(SCAN, w.nextRestore(5, 3, true));
+        assertEquals(EXHAUSTED, w.nextRestore(5, 3, true));
+        assertTrue(w.finishIfStable(100_000, true));
+        assertEquals(Integer.valueOf(7), w.pinnedServer());
+    }
+
+    @Test public void disabledAutoSwitchNeverEscalatesALoginFailure() {
+        RecoveryWindow w = new RecoveryWindow();
+        w.selectOnce(null);
+        int threshold = w.threshold(false, 3, 5);
+        assertEquals(0, threshold);
+        for (int i = 0; i < 5; i++) assertNotEquals(SCAN, w.nextRestore(5, threshold, true));
+        assertEquals(EXHAUSTED, w.nextRestore(5, threshold, true));
+    }
+
+    @Test public void loginEscalationAfterHandoffSharesOneFiniteBudget() {
+        RecoveryWindow w = new RecoveryWindow();
+        w.selectOnce(null);
+        w.observePath(true, false);
+        w.opened();
+        w.observePath(false, true);
+        int threshold = w.threshold(true, 15, 5);
+        assertEquals(5, threshold);
+        assertEquals(LOGIN, w.nextSocket(5, threshold));
+        assertEquals(SCAN, w.nextRestore(5, threshold, true));
+        assertEquals(2, w.used());
+        assertEquals(SOCKET, w.nextRestore(5, threshold, false));
+        assertEquals(SCAN, w.nextRestore(5, threshold, true));
+        assertEquals(SCAN, w.nextRestore(5, threshold, true));
+        assertEquals(EXHAUSTED, w.nextRestore(5, threshold, true));
+    }
+
+    @Test public void otherRestoreFailuresKeepConfiguredThreshold() {
+        RecoveryWindow w = new RecoveryWindow();
+        w.selectOnce(null);
+        for (int i = 1; i < 15; i++) assertNotEquals(SCAN, w.nextRestore(35, 15, false));
+        assertEquals(SCAN, w.nextRestore(35, 15, false));
+    }
+
+    @Test public void freshLoginOnWifiToCellularFailureAndBack() {
+        RecoveryWindow w = new RecoveryWindow();
+        w.observePath(true, false);
+        w.opened();
+        w.observePath(false, true);
+        assertEquals(0, w.used());
+        assertEquals(LOGIN, w.nextSocket(35, 15));
+        w.opened();
+        assertTrue(w.finishIfStable(45_000, true));
+        assertEquals(SOCKET, w.nextSocket(35, 15));
+        w.observePath(true, false);
+        assertEquals(LOGIN, w.nextSocket(35, 15));
+    }
+
+    @Test public void ambiguousAndTransientHintsDoNotChangeTheRecoveryPath() {
+        RecoveryWindow w = new RecoveryWindow();
+        w.opened();
+        w.observePath(false, true);
+        w.observePath(false, false);
+        w.observePath(true, true);
+        assertEquals(SOCKET, w.nextSocket(5, 0));
+        w.observePath(true, false);
+        w.observePath(false, true);
+        assertEquals(SOCKET, w.nextSocket(5, 0));
+    }
+
+    @Test public void handoffNeverExtendsRetryLimitOrDisablesFallback() {
+        RecoveryWindow w = new RecoveryWindow();
+        w.observePath(true, false);
+        w.opened();
+        w.observePath(false, true);
+        assertEquals(LOGIN, w.nextSocket(3, 3));
+        assertEquals(LOGIN, w.nextSocket(3, 3));
+        assertEquals(SCAN, w.nextSocket(3, 3));
+        assertEquals(EXHAUSTED, w.nextSocket(3, 3));
+    }
+
     @Test public void twoCheapAttemptsThenLoginAndOneRebuild() {
         RecoveryWindow w = new RecoveryWindow();
         assertEquals(SOCKET, w.next(35, 15));

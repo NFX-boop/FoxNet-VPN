@@ -9,6 +9,54 @@ final class RecoveryWindow {
 
     private int used;
     private int onServer;
+    private boolean selected;
+    private Integer pinned;
+
+    // null means the user picked Auto. Resolving Auto or resuming a wait
+    // with a concrete node must never turn it into a manual selection.
+    synchronized boolean selectOnce(Integer server) {
+        if (selected) return false;
+        pinned = server;
+        selected = true;
+        return true;
+    }
+
+    synchronized Integer pinnedServer() {
+        return pinned;
+    }
+
+    synchronized int threshold(boolean enabled, int configured, int limit) {
+        return selected && pinned == null && enabled ? Math.min(configured, limit) : 0;
+    }
+
+    synchronized Action nextRestore(int limit, int switchAt, boolean failedLogin) {
+        // A failed login is already a live probe of this server. Charge the
+        // next scan once, just as when the ordinary socket threshold is hit.
+        if (!selected || pinned != null) switchAt = 0;
+        return next(limit, failedLogin && switchAt > 0 ? 1 : switchAt);
+    }
+
+    // A VPN capability may carry one underlying transport. Use that solely
+    // as a hint for an already failed socket, never to disconnect a live one.
+    private enum Transport { UNKNOWN, WIFI, CELLULAR }
+    private Transport atOpen = Transport.UNKNOWN;
+    private Transport latest = Transport.UNKNOWN;
+
+    synchronized void observePath(boolean wifi, boolean cell) {
+        if (wifi == cell) return;
+        latest = cell ? Transport.CELLULAR : Transport.WIFI;
+        if (atOpen == Transport.UNKNOWN) atOpen = latest;
+    }
+
+    synchronized void opened() {
+        atOpen = latest;
+    }
+
+    synchronized Action nextSocket(int limit, int switchAt) {
+        Action action = next(limit, switchAt);
+        if (atOpen != latest && action == Action.SOCKET) return Action.LOGIN;
+        return action;
+    }
 
     synchronized int used() {
         return used;

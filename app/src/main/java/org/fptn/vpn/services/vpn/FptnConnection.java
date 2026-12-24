@@ -166,6 +166,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
     private final int maxReconnectCount;
     private final int fallbackThreshold; // 0 = disabled
     private final int delayBetweenAttempts;
+    private final boolean restoreAttempt;
     private final PerAppVpnMode perAppVpnMode;
     private final List<AppInfo> appInfos;
     private final ConnectivityManager connectivityManager;
@@ -198,7 +199,8 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                           final Set<String> bypassDomains,
                           final Map<Integer, Long> bypassAddresses,
                           final String customDnsIpv4,
-                          final DnsServers preFetchedDnsServers) {
+                          final DnsServers preFetchedDnsServers,
+                          final boolean restoreAttempt) {
         this.service = service;
         this.connectionId = connectionId;
         this.serverEntity = serverEntity;
@@ -214,6 +216,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         this.maxReconnectCount = maxReconnectCount;
         this.fallbackThreshold = fallbackThreshold;
         this.delayBetweenAttempts = delayBetweenAttempts;
+        this.restoreAttempt = restoreAttempt;
         this.webSocketClient = new WebSocketClientWrapper(
                 this.serverEntity,
                 TUN_ADDRESS.getIpV4Address(),
@@ -237,6 +240,10 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         try {
             if (shutdownStarted.get()) return;
             sendConnectionStateToService(ConnectionState.CONNECTING);
+
+            // Leave the service's existing temporary TUN in place until the node
+            // has answered. A recovery step owns exactly one login, including Auto.
+            if (restoreAttempt && !prepareRecoveryLogin(false)) return;
 
             if (bypassDomains != null && !bypassDomains.isEmpty()) {
                 Splitter created = new Splitter(bypassDomains, bypassAddresses, this);
@@ -292,7 +299,24 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         return !shutdownStarted.get() && ticket.owner == connectionId && service.tuns.live(ticket);
     }
 
-    private void setupTun() throws UnknownHostException, PVNClientException {
+    private boolean prepareRecoveryLogin(boolean refresh)
+            throws PVNClientException, WebSocketAlreadyShutdownException {
+        try {
+            webSocketClient.prepareRestore(this::isCurrentAttempt, refresh);
+            return true;
+        } catch (PVNClientException e) {
+            // Only a failed network login may accelerate Auto. A 401, DNS
+            // failure or a socket error follows its own existing policy.
+            if (e.errorCode != ErrorCode.CONNECT_TO_SERVER_ERROR) throw e;
+            // A live socket retry already has a scheduler. Keep it when the
+            // server is pinned, without charging a second attempt.
+            if (refresh && fallbackThreshold <= 0) throw e;
+            service.sendExceptionToService(e, connectionId, true);
+            return false;
+        }
+    }
+
+    private void setupTun() throws UnknownHostException, PVNClientException, WebSocketAlreadyShutdownException {
         var ledger = service.tuns;
         var ticket = ledger.current;
         if (!ledger.live(ticket) || ticket.owner != connectionId || shutdownStarted.get()) {
@@ -345,7 +369,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         XLog.tag(TAG).i("[id=%d] TUN interface established", connectionId);
     }
 
-    private VpnService.Builder prepareTun() throws UnknownHostException, PVNClientException {
+    private VpnService.Builder prepareTun() throws UnknownHostException, PVNClientException, WebSocketAlreadyShutdownException {
         VpnService.Builder builder = service.new Builder();
         builder.setMtu(MAX_PACKET_SIZE);
         builder.setBlocking(true);
@@ -599,7 +623,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         }
     }
 
-    private void configureAddressesAndRoutes(VpnService.Builder builder) throws UnknownHostException, PVNClientException {
+    private void configureAddressesAndRoutes(VpnService.Builder builder) throws UnknownHostException, PVNClientException, WebSocketAlreadyShutdownException {
         configureDns(builder);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             addRoutesWithExclusions(builder);
@@ -608,8 +632,8 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
         }
     }
 
-    private void configureDns(VpnService.Builder builder) throws PVNClientException {
-        final DnsServers dnsServers = webSocketClient.getDnsServers();
+    private void configureDns(VpnService.Builder builder) throws PVNClientException, WebSocketAlreadyShutdownException {
+        final DnsServers dnsServers = webSocketClient.getDnsServers(this::isCurrentAttempt, restoreAttempt);
         service.cacheDnsServers(serverEntity.getId(), dnsServers);
 
         // Custom DNS (added first so it takes priority)
@@ -789,7 +813,7 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                     service.enterWaitingForNetwork(serverEntity.getId(), connectionId);
                     return;
                 }
-                RecoveryWindow.Action action = recovery.next(maxReconnectCount, fallbackThreshold);
+                RecoveryWindow.Action action = recovery.nextSocket(maxReconnectCount, fallbackThreshold);
                 int currentCount = recovery.used();
                 reconnectCount.set(currentCount);
                 NetDiag.info("retry connection=%d node=%d attempt=%d max=%d threshold=%d action=%s",
@@ -809,7 +833,8 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
                     }
                     try {
                         sendConnectionStateToService(ConnectionState.RECONNECTING, currentCount);
-                        webSocketClient.startWebSocket(this::isCurrentAttempt, action == RecoveryWindow.Action.LOGIN);
+                        if (action == RecoveryWindow.Action.LOGIN && !prepareRecoveryLogin(true)) return;
+                        webSocketClient.startWebSocket(this::isCurrentAttempt);
                         cancelReconnectTask();
                     } catch (PVNClientException e) {
                         if (e.errorCode == ErrorCode.ACCESS_TOKEN_ERROR) {

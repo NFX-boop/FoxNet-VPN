@@ -233,9 +233,11 @@
     <string name="kill_switch_system_button">Open Android VPN settings</string>
     <string name="kill_switch_blocked">Kill-switch triggered: traffic is blocked</string>
 
-    <string name="auto_fallback_title">Auto-fallback to available servers:</string>
-    <string name="auto_fallback_enable">Switch server on connection loss</string>
-    <string name="auto_fallback_threshold_label">Attempts before switching server:</string>
+    <string name="auto_fallback_title">Server switching in Auto mode</string>
+    <string name="auto_fallback_enable">Try other servers after a connection loss</string>
+    <string name="auto_fallback_threshold_label">Tunnel retries</string>
+    <string name="auto_fallback_explanation">If a server does not respond to a login request during recovery, Auto checks other servers immediately. A manually selected server stays selected.</string>
+    <string name="pinned_retry">Lost contact with the selected server. Attempt %1$d</string>
     <string name="auto_fallback_threshold_value">"%d"</string>
 
     <string name="bypass_methods_title">Bypass blocking methods</string>

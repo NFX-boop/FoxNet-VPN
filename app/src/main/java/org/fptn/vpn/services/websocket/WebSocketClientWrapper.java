@@ -64,7 +64,7 @@ public class WebSocketClientWrapper {
 
     private NativeWebSocketClientImpl nativeWebSocketClient;
     private volatile OnFailureCallback currentFailure;
-    private String cachedAccessToken = null;
+    private volatile String cachedAccessToken = null;
     private DnsServers cachedDnsServers = null;
 
     @Getter
@@ -122,35 +122,42 @@ public class WebSocketClientWrapper {
         return this.nativeWebSocketClient.getIPv6Address();
     }
 
-    public void startWebSocket(BooleanSupplier current) throws PVNClientException, WebSocketAlreadyShutdownException {
-        startWebSocket(current, false);
-    }
-
-    public void startWebSocket(BooleanSupplier current, boolean refresh)
+    public void prepareRestore(BooleanSupplier current, boolean refresh)
             throws PVNClientException, WebSocketAlreadyShutdownException {
-        // Do not hold the shutdown monitor for an extra HTTPS request during recovery.
-        if (isShutdown() || !current.getAsBoolean()) throw new WebSocketAlreadyShutdownException();
-        String fresh = refresh ? getAccessToken(1) : null;
-        openSocket(current, fresh);
+        checkLive(current);
+        if (refresh || cachedAccessToken == null) {
+            String token = getAccessToken(1, current);
+            checkLive(current);
+            cachedAccessToken = token;
+        }
     }
 
-    private synchronized void openSocket(BooleanSupplier current, String fresh) throws PVNClientException, WebSocketAlreadyShutdownException {
-        if (isShutdown() || !current.getAsBoolean()) {
-            throw new WebSocketAlreadyShutdownException();
-        }
-        stopWebSocket();
-
-        if (fresh != null) {
-            cachedAccessToken = fresh;
-        } else if (cachedAccessToken == null) {
-            cachedAccessToken = getAccessToken(MAX_API_ATTEMPTS);
+    public void startWebSocket(BooleanSupplier current) throws PVNClientException, WebSocketAlreadyShutdownException {
+        // shutdown() uses the socket monitor. Never hold it while waiting for HTTPS,
+        // including the very first login on a replacement TUN.
+        checkLive(current);
+        String token = cachedAccessToken;
+        if (token == null) {
+            token = getAccessToken(MAX_API_ATTEMPTS, current);
         } else {
             NetDiag.info("api_cached stage=login node=%d", serverEntity.getId());
-            XLog.tag(getTag()).d("Re-using cached access token (skipping login)");
         }
+        openSocket(current, token);
+    }
 
-        // A successful login may return after cancellation while shutdown waits for this monitor.
-        if (!current.getAsBoolean()) throw new WebSocketAlreadyShutdownException();
+    private void checkLive(BooleanSupplier current) throws WebSocketAlreadyShutdownException {
+        // Native I/O may consume the interrupt flag. The session remains cancelled.
+        if (shutdown || !current.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+            throw new WebSocketAlreadyShutdownException();
+        }
+    }
+
+    private synchronized void openSocket(BooleanSupplier current, String token)
+            throws PVNClientException, WebSocketAlreadyShutdownException {
+        checkLive(current);
+        stopWebSocket();
+        checkLive(current);
+        cachedAccessToken = token;
 
         // The native adapter queues failures. Bind each delivery to this socket, even on a retry
         // that keeps the same service ticket. Never invoke the callback under a new lock.
@@ -183,6 +190,7 @@ public class WebSocketClientWrapper {
         );
 
         XLog.tag(getTag()).d("WebSocket start dispatched [thread=" + Thread.currentThread().getId() + "]");
+        checkLive(current);
         nativeWebSocketClient.start();
     }
 
@@ -209,16 +217,17 @@ public class WebSocketClientWrapper {
         // silently drop otherwise (reconnecting/not ready) — no exception, no log spam
     }
 
-    public synchronized void shutdown() {
-        stopWebSocket();
+    public void shutdown() {
         shutdown = true;
+        stopWebSocket();
     }
 
     public void invalidateAccessToken() {
         cachedAccessToken = null;
     }
 
-    private String getAccessToken(int attempts) throws PVNClientException {
+    private String getAccessToken(int attempts, BooleanSupplier current)
+            throws PVNClientException, WebSocketAlreadyShutdownException {
         LoginRequest loginRequest = new LoginRequest(
                 serverEntity.getUsername(),
                 serverEntity.getPassword()
@@ -226,11 +235,10 @@ public class WebSocketClientWrapper {
         String requestBody = new Gson().toJson(loginRequest);
 
         for (int attempt = 1; attempt <= attempts; attempt++) {
-            if (isShutdown() || Thread.currentThread().isInterrupted()) {
-                throw new PVNClientException(ErrorCode.CONNECT_TO_SERVER_ERROR);
-            }
+            checkLive(current);
             long startedMs = SystemClock.elapsedRealtime();
             NativeResponse response = nativeHttpsClient.Post(LOGIN_URL, requestBody, 6);
+            checkLive(current);
             NetDiag.info("api stage=login node=%d attempt=%d code=%d ms=%d", serverEntity.getId(),
                     attempt, response == null ? -1 : response.code, SystemClock.elapsedRealtime() - startedMs);
             if (response != null) {
@@ -261,18 +269,19 @@ public class WebSocketClientWrapper {
         throw new PVNClientException(ErrorCode.CONNECT_TO_SERVER_ERROR);
     }
 
-    public DnsServers getDnsServers() throws PVNClientException {
+    public DnsServers getDnsServers(BooleanSupplier current, boolean restore) throws PVNClientException, WebSocketAlreadyShutdownException {
+        checkLive(current);
         if (cachedDnsServers != null) {
             NetDiag.info("api_cached stage=dns node=%d", serverEntity.getId());
             XLog.tag(getTag()).d("Re-using cached DNS servers (skipping /api/v1/dns request)");
             return cachedDnsServers;
         }
-        for (int attempt = 1; attempt <= MAX_API_ATTEMPTS; attempt++) {
-            if (isShutdown() || Thread.currentThread().isInterrupted()) {
-                throw new PVNClientException(ErrorCode.CONNECT_TO_SERVER_ERROR);
-            }
+        final int attempts = restore ? 1 : MAX_API_ATTEMPTS;
+        for (int attempt = 1; attempt <= attempts; attempt++) {
+            checkLive(current);
             long startedMs = SystemClock.elapsedRealtime();
             NativeResponse response = nativeHttpsClient.Get(DNS_URL, 6);
+            checkLive(current);
             NetDiag.info("api stage=dns node=%d attempt=%d code=%d ms=%d", serverEntity.getId(),
                     attempt, response == null ? -1 : response.code, SystemClock.elapsedRealtime() - startedMs);
             if (response != null && response.code == 200) {
@@ -281,8 +290,8 @@ public class WebSocketClientWrapper {
                 cachedDnsServers = dnsServers;
                 return dnsServers;
             }
-            XLog.tag(getTag()).w("DNS server request failed [attempt=%d/%d]", attempt, MAX_API_ATTEMPTS);
-            if (attempt < MAX_API_ATTEMPTS) {
+            XLog.tag(getTag()).w("DNS server request failed [attempt=%d/%d]", attempt, attempts);
+            if (attempt < attempts) {
                 try {
                     Thread.sleep(300);
                 } catch (InterruptedException e) {

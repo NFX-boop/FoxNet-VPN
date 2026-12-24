@@ -216,9 +216,11 @@
     <string name="kill_switch_system_button">Открыть настройки VPN в Android</string>
     <string name="kill_switch_blocked">Сработал kill-switch: трафик заблокирован</string>
 
-    <string name="auto_fallback_title">Авто-переключение на доступные серверы:</string>
-    <string name="auto_fallback_enable">Менять сервер при потере связи</string>
-    <string name="auto_fallback_threshold_label">Попыток до смены сервера:</string>
+    <string name="auto_fallback_title">Смена сервера в режиме Auto</string>
+    <string name="auto_fallback_enable">Искать другой сервер при обрыве связи</string>
+    <string name="auto_fallback_threshold_label">Попыток восстановить туннель</string>
+    <string name="auto_fallback_explanation">Если при восстановлении сервер не ответит на запрос входа, Auto сразу проверит другие серверы. При ручном выборе сервер не меняется.</string>
+    <string name="pinned_retry">Нет связи с выбранным сервером. Попытка %1$d</string>
     <string name="auto_fallback_threshold_value">"%d"</string>
     <string name="bypass_methods_title">Методы обхода блокировок</string>
     <string name="bypass_methods_info">Настройка методов обхода блокировок</string>

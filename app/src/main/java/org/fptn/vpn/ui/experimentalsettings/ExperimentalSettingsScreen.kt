@@ -431,6 +431,7 @@ fun ExperimentalSettingsScreen(
                             SharedPrefUtils.saveAutoFallbackThreshold(context, FALLBACK_THRESHOLD_VALUES[it.toInt()])
                         },
                     )
+                    ReminderDescription(stringResource(R.string.auto_fallback_explanation))
                 }
             }
 
