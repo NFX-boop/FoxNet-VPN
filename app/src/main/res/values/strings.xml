@@ -102,7 +102,7 @@
     <string name="find_fastest_server_timeout">Server selection timed out.</string>
     <string name="all_servers_are_unreachable">Could not connect on this network.</string>
     <string name="connect_to_server_error">Could not connect to the selected server.</string>
-    <string name="dns_server_error">Network error: Failed to retrieve DNS information from the server.</string>
+    <string name="dns_server_error">Cannot configure DNS. Check the address in advanced settings.</string>
     <string name="vpn_interface_error">Failed to create the VPN interface.</string>
     <string name="kill_switch_activation_failed">Could not activate Kill Switch. Internet traffic may travel outside the VPN.</string>
     <string name="ciphers_error">The list of supported ciphers is empty.</string>
@@ -192,10 +192,11 @@
     <string name="settings_reset_server_on_exception">Reset server only on connection errors</string>
     <string name="searching_for_server">Searching for server...</string>
     <string name="custom_dns_title">Custom DNS:</string>
-    <string name="custom_dns_description">Use a custom DNS server.</string>
+    <string name="custom_dns_description">After reconnecting, FoxNet will set only this DNS server for the VPN. If it does not respond, sites may stop loading. Turn this off to use the node DNS again.</string>
     <string name="custom_dns_enable">Enable custom DNS</string>
-    <string name="custom_dns_hint">DNS IPv4 address (e.g. 8.8.8.8)</string>
-    <string name="custom_dns_invalid">Invalid IPv4 address</string>
+    <string name="custom_dns_hint">DNS IPv4 address</string>
+    <string name="custom_dns_empty">An empty field uses the node DNS.</string>
+    <string name="custom_dns_invalid">Invalid IPv4. Enter a valid address or turn off custom DNS.</string>
     <string name="reset_to_default_button">Reset to default</string>
     <string name="reset_to_default_success">Advanced settings reset to default</string>
 
@@ -395,7 +396,7 @@
     <string name="per_app_retry">Retry</string>
     <string name="per_app_no_apps">No apps to display</string>
     <string name="custom_dns_field_label">DNS IPv4 address</string>
-    <string name="custom_dns_field_example">For example, 8.8.8.8</string>
+    <string name="custom_dns_field_example">Four numbers separated by dots</string>
     <string name="server_premium_badge">Premium</string>
     <string name="server_selected">Selected server</string>
     <string name="server_set_favorite">Set as preferred server</string>

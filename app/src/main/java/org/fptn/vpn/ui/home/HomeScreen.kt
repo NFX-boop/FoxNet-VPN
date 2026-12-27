@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -641,8 +640,7 @@ fun HomeScreen(
                             enabled = !activeState,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .heightIn(min = 36.dp)
+                                .weight(1f)
                                 .padding(top = if (compact) 4.dp else 16.dp),
                         )
                     }

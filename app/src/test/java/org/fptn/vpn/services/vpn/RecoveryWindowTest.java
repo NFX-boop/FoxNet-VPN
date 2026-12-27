@@ -5,6 +5,31 @@ import static org.junit.Assert.*;
 import static com.foxnet.app.services.vpn.RecoveryWindow.Action.*;
 
 public class RecoveryWindowTest {
+    @Test public void failedScansBackOffWithoutRefillingTheBudget() {
+        RecoveryWindow w = new RecoveryWindow();
+        w.selectOnce(null);
+        int[] delays = {1, 2, 4, 8, 8};
+        for (int delay : delays) {
+            assertEquals(SCAN, w.next(5, 1));
+            assertEquals(delay, w.failedScanDelaySeconds(1));
+        }
+        w.resetScanDelay();
+        assertEquals(1, w.failedScanDelaySeconds(1));
+        assertEquals(EXHAUSTED, w.next(5, 1));
+        assertTrue(w.finishIfStable(31_000, true));
+        assertEquals(1, w.failedScanDelaySeconds(1));
+    }
+
+    @Test public void configuredDelayIsAFloorAndUnlimitedBackoffDoesNotOverflow() {
+        RecoveryWindow w = new RecoveryWindow();
+        assertEquals(5, w.failedScanDelaySeconds(5));
+        assertEquals(5, w.failedScanDelaySeconds(5));
+        assertEquals(5, w.failedScanDelaySeconds(5));
+        for (int i = 0; i < 100; i++) assertEquals(8, w.failedScanDelaySeconds(5));
+        assertEquals(12, w.failedScanDelaySeconds(12));
+        assertEquals(0, w.used());
+    }
+
     @Test public void autoRemainsAutoAfterResolvingAndResumingANode() {
         RecoveryWindow w = new RecoveryWindow();
         assertTrue(w.selectOnce(null));

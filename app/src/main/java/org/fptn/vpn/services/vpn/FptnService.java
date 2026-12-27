@@ -1120,6 +1120,7 @@ public class FptnService extends VpnService {
         String serverInfo = getActionConnectServerInfo();
         Ticket ticket = setActiveConnection(from, null);
         if (!tuns.live(ticket)) return;
+        ticket.session.recovery.resetScanDelay();
         XLog.tag(TAG).i("Network offline — entering WAITING_FOR_NETWORK [pendingServerId=%d]", serverId);
         restoringSession = true;
         // Drop ALL pending restore work: a delayed same-server retry firing while we sit in
@@ -1308,6 +1309,7 @@ public class FptnService extends VpnService {
                             throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
                         }
                         XLog.tag(TAG).i("Auto-selected server [id=%d, name=%s]", server.getId(), server.getName());
+                        recovery.resetScanDelay();
                         setSelectedServer(server.getId());
                         connect(server, sniHostname, loginResult.getAccessToken(), ticket);
                     } catch (PVNClientException e) {
@@ -1321,16 +1323,7 @@ public class FptnService extends VpnService {
                         // user-initiated connect is allowed to fail hard.
                         if (restoringSession) {
                             XLog.tag(TAG).w("Auto-select failed during reconnect: %s — continuing recovery", e.getMessage());
-                            if (!NetworkUtils.readyForRecovery(connectivityManager)) {
-                                enterWaitingForNetwork(SELECTED_SERVER_ID_AUTO, ticket);
-                            } else {
-                                int limit = SharedPrefUtils.getReconnectAttemptsCount(this);
-                                if (ticket.session.recovery.next(limit, 1) == RecoveryWindow.Action.EXHAUSTED) {
-                                    disconnect(ticket, e);
-                                } else {
-                                    queueFallback(ticket);
-                                }
-                            }
+                            retryAutoScan(ticket, e);
                             return;
                         }
                         if (ErrorCode.Companion.isServerUnreachable(e.errorCode)
@@ -1601,6 +1594,29 @@ public class FptnService extends VpnService {
         }
     }
 
+    // Both a resumed Auto start and a failed fallback scan use this path.
+    // The timer owns no worker thread. STOP invalidates the ticket immediately
+    // and removes the timer during teardown. Late callbacks cannot revive it.
+    private void retryAutoScan(Ticket ticket, PVNClientException failure) {
+        if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+        if (!NetworkUtils.readyForRecovery(connectivityManager)) {
+            enterWaitingForNetwork(SELECTED_SERVER_ID_AUTO, ticket);
+            return;
+        }
+        RecoveryWindow recovery = ticket.session.recovery;
+        int limit = SharedPrefUtils.getReconnectAttemptsCount(this);
+        if (recovery.next(limit, 1) == RecoveryWindow.Action.EXHAUSTED) {
+            disconnect(ticket, failure);
+            return;
+        }
+        int delay = recovery.failedScanDelaySeconds(SharedPrefUtils.getDelayBetweenReconnect(this));
+        NetDiag.info("auto_retry used=%d max=%d delaySec=%d code=%s",
+                recovery.used(), limit, delay, failure.errorCode.name());
+        restoreHandler.postDelayed(() -> {
+            if (tuns.live(ticket)) queueFallback(ticket);
+        }, delay * 1000L);
+    }
+
     private void handleFallbackToAllServers(Ticket ticket, Integer failedLoginNode) {
         if (!tuns.live(ticket)) return;
         XLog.tag(TAG).i("Fallback: starting automatic server selection");
@@ -1611,66 +1627,56 @@ public class FptnService extends VpnService {
             if (bypassCensorshipMethod == BypassCensorshipMethod.SNI_REALITY) {
                 sniSpoofingMode = SharedPrefUtils.getSniSpoofingMode(this);
             }
-            int delayBetweenAttempts = Math.max(1, SharedPrefUtils.getDelayBetweenReconnect(this));
             RecoveryWindow recovery = ticket.session.recovery;
             int maxReconnectCount = SharedPrefUtils.getReconnectAttemptsCount(this);
-            while (tuns.live(ticket) && !Thread.currentThread().isInterrupted()) {
-                // Offline: scanning 52 servers every second is pointless and drains the battery
-                // (inviting an OEM process kill). Park in WAITING_FOR_NETWORK and resume via the
-                // network callback instead.
-                if (!NetworkUtils.readyForRecovery(connectivityManager)) {
-                    XLog.tag(TAG).i("Fallback: network offline — suspending scan, waiting for network");
-                    enterWaitingForNetwork(SELECTED_SERVER_ID_AUTO, ticket);
+            if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+            if (!NetworkUtils.readyForRecovery(connectivityManager)) {
+                XLog.tag(TAG).i("Fallback: network offline — suspending scan, waiting for network");
+                enterWaitingForNetwork(SELECTED_SERVER_ID_AUTO, ticket);
+                return;
+            }
+            int currentAttempt = recovery.used();
+            String errorMessage = getString(R.string.try_number_fallback) + currentAttempt;
+            postState(ticket, FptnServiceState.builder()
+                    .connectionState(ConnectionState.RECONNECTING)
+                    .exception(new PVNClientException(errorMessage))
+                    .serverInfo(getString(R.string.connecting_auto))
+                    .build(), getString(R.string.connecting_auto), errorMessage);
+            List<ServerEntity> serverEntities = appDatabase.serverDAO().getServerList(false);
+            if (failedLoginNode != null && serverEntities.size() > 1) {
+                int skip = failedLoginNode;
+                serverEntities = new ArrayList<>(serverEntities);
+                serverEntities.removeIf(node -> node.getId() == skip);
+                NetDiag.info("auto_alternatives skipped=%d candidates=%d", skip, serverEntities.size());
+            }
+            try {
+                SpeedTestResult loginResult = SpeedTestUtils.findServerByLogin(serverEntities, sniHostname,
+                        bypassCensorshipMethod, sniSpoofingMode, () -> tuns.live(ticket), () -> false);
+                if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+                ServerEntity server = loginResult == null ? null : loginResult.getServerEntity();
+                if (server == null) {
+                    throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
+                }
+                XLog.tag(TAG).i("Fallback: selected [id=%d, name=%s] with %d scan budget remaining",
+                        server.getId(), server.getName(), maxReconnectCount - recovery.used());
+                recovery.resetScanDelay();
+                setSelectedServer(server.getId());
+                // Handoff from scan to a full connection attempt. The login probe passed, but
+                // the full establish (TUN + DNS + WebSocket) can still fail. Keep the session
+                // in restore mode so that failure routes back into retry/fallback instead of a
+                // terminal disconnect — otherwise a single handoff miss kills the service even
+                // with unlimited reconnect attempts configured.
+                restoringSession = true;
+                connect(server, sniHostname, loginResult.getAccessToken(), ticket);
+            } catch (PVNClientException scanException) {
+                if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
+                if (scanException.errorCode == ErrorCode.SERVER_LIST_NULL_OR_EMPTY) {
+                    disconnect(ticket, scanException);
                     return;
                 }
-                int currentAttempt = recovery.used();
-                String errorMessage = getString(R.string.try_number_fallback) + currentAttempt;
-                postState(ticket, FptnServiceState.builder()
-                        .connectionState(ConnectionState.RECONNECTING)
-                        .exception(new PVNClientException(errorMessage))
-                        .serverInfo(getString(R.string.connecting_auto))
-                        .build(), getString(R.string.connecting_auto), errorMessage);
-
-                List<ServerEntity> serverEntities = appDatabase.serverDAO().getServerList(false);
-                if (failedLoginNode != null && serverEntities.size() > 1) {
-                    int skip = failedLoginNode;
-                    serverEntities = new ArrayList<>(serverEntities);
-                    serverEntities.removeIf(node -> node.getId() == skip);
-                    NetDiag.info("auto_alternatives skipped=%d candidates=%d", skip, serverEntities.size());
-                }
-                failedLoginNode = null; // Only the first scan. No persistent blacklist.
-                try {
-                    SpeedTestResult loginResult = SpeedTestUtils.findServerByLogin(serverEntities, sniHostname,
-                            bypassCensorshipMethod, sniSpoofingMode, () -> tuns.live(ticket), () -> false);
-                    if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
-                    ServerEntity server = loginResult == null ? null : loginResult.getServerEntity();
-                    if (server == null) {
-                        throw new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE);
-                    }
-                    XLog.tag(TAG).i("Fallback: selected [id=%d, name=%s] with %d scan budget remaining",
-                            server.getId(), server.getName(), maxReconnectCount - recovery.used());
-                    setSelectedServer(server.getId());
-                    // Handoff from scan to a full connection attempt. The login probe passed, but
-                    // the full establish (TUN + DNS + WebSocket) can still fail. Keep the session
-                    // in restore mode so that failure routes back into retry/fallback instead of a
-                    // terminal disconnect — otherwise a single handoff miss kills the service even
-                    // with unlimited reconnect attempts configured.
-                    restoringSession = true;
-                    connect(server, sniHostname, loginResult.getAccessToken(), ticket);
-                    return;
-                } catch (PVNClientException scanException) {
-                    if (!tuns.live(ticket) || Thread.currentThread().isInterrupted()) return;
-                    if (scanException.errorCode == ErrorCode.SERVER_LIST_NULL_OR_EMPTY) {
-                        disconnect(ticket, scanException);
-                        return;
-                    }
-                    // The initial scan is charged when the threshold is reached.
-                    if (recovery.next(maxReconnectCount, 1) == RecoveryWindow.Action.EXHAUSTED) {
-                        disconnect(ticket, new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE));
-                        return;
-                    }
-                    Thread.sleep((long) delayBetweenAttempts * 1000L);
-                }
+                // A scan excluding one node cannot prove all logins were rejected.
+                retryAutoScan(ticket, failedLoginNode != null && scanException.errorCode == ErrorCode.ACCESS_TOKEN_ERROR
+                        ? new PVNClientException(ErrorCode.ALL_SERVERS_UNREACHABLE) : scanException);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

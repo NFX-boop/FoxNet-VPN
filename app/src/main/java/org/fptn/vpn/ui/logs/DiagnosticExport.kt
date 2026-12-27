@@ -12,6 +12,7 @@ import java.util.Locale
 internal object DiagnosticExport {
     private val source = Regex("""(\d{4}-\d{2}-\d{2})\.log(?:\.bak[.]?(\d*)|\.(\d+))?""")
     private val events = setOf(
+        "selection", "restore_failed", "auto_alternatives", "auto_retry", "dns_config",
         "lifecycle", "previous_exit", "package_event", "recovery", "wait_caps", "channel_ready", "first_rx",
         "app", "candidate", "connect_start", "default_lost", "capabilities", "link", "wait_network", "connect_node",
         "state", "policy", "disconnect", "auto_start", "auto_probe", "auto_result", "auto_failed",

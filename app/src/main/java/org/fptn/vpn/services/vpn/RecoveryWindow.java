@@ -9,6 +9,7 @@ final class RecoveryWindow {
 
     private int used;
     private int onServer;
+    private int scanBackoff;
     private boolean selected;
     private Integer pinned;
 
@@ -62,10 +63,22 @@ final class RecoveryWindow {
         return used;
     }
 
+    // Only repeated failed Auto scans are paced. A fresh route or a successful
+    // login clears the delay, never the session's finite attempt counter.
+    synchronized int failedScanDelaySeconds(int configured) {
+        int seconds = Math.max(configured, 1 << scanBackoff);
+        scanBackoff = Math.min(3, scanBackoff + 1);
+        return seconds;
+    }
+
+    synchronized void resetScanDelay() {
+        scanBackoff = 0;
+    }
+
     // Only called on failure. Idle connections are never disconnected by a timer.
     synchronized boolean finishIfStable(long openMs, boolean received) {
         if (openMs <= 30_000 || (!received && openMs < 90_000)) return false;
-        used = onServer = 0;
+        used = onServer = scanBackoff = 0;
         return true;
     }
 

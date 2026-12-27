@@ -69,8 +69,9 @@ fun HomeServerDropdown(
         }
         if (enabled && expanded) {
             Column(
-                Modifier.fillMaxWidth().padding(top = 4.dp)
-                    .heightIn(max = 254.dp)
+                // Home reserves the same slot in both states. The header is
+                // measured first, only the rows occupy the remaining height.
+                Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)
                     .clip(RoundedCornerShape(20.dp)).background(Color(0xFF242C39))
                     .verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
             ) {

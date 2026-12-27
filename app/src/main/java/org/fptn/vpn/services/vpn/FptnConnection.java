@@ -634,25 +634,26 @@ public class FptnConnection extends Thread implements Splitter.Bridge {
 
     private void configureDns(VpnService.Builder builder) throws PVNClientException, WebSocketAlreadyShutdownException {
         final DnsServers dnsServers = webSocketClient.getDnsServers(this::isCurrentAttempt, restoreAttempt);
-        service.cacheDnsServers(serverEntity.getId(), dnsServers);
-
-        // Custom DNS (added first so it takes priority)
-        if (customDnsIpv4 != null && !customDnsIpv4.isEmpty()) {
-            XLog.tag(TAG).i("[id=%d] Custom DNS configured", connectionId);
-            builder.addDnsServer(customDnsIpv4);
-            builder.addRoute(customDnsIpv4, IP_V4_PREFIX_LENGTH);
+        if (dnsServers == null) throw new PVNClientException(ErrorCode.DNS_SERVER_ERROR);
+        // Keep the node metadata request: it also determines TUN address families.
+        // Adding a second resolver would let Android use it even with an explicit override.
+        final VpnDns dns;
+        try {
+            dns = new VpnDns(customDnsIpv4, dnsServers.getIpv4(), dnsServers.getIpv6());
+            builder.addDnsServer(dns.ipv4);
+            builder.addRoute(dns.ipv4, IP_V4_PREFIX_LENGTH);
+            if (dns.ipv6 != null) {
+                builder.addDnsServer(dns.ipv6);
+                builder.addRoute(dns.ipv6, IP_V6_PREFIX_LENGTH);
+            }
+        } catch (IllegalArgumentException invalid) {
+            throw new PVNClientException(ErrorCode.DNS_SERVER_ERROR);
         }
-
-        builder.addDnsServer(dnsServers.getIpv4());
         builder.addAddress(TUN_ADDRESS.getIpV4Address(), IP_V4_PREFIX_LENGTH);
-        builder.addRoute(dnsServers.getIpv4(), IP_V4_PREFIX_LENGTH);
-
-        String ipv6Dns = dnsServers.getIpv6();
-        if (ipv6Dns != null && !ipv6Dns.trim().isEmpty()) {
-            builder.addDnsServer(ipv6Dns);
-            builder.addAddress(TUN_ADDRESS.getIpV6Address(), IP_V6_PREFIX_LENGTH);
-            builder.addRoute(ipv6Dns, IP_V6_PREFIX_LENGTH);
-        }
+        if (dns.tunnelV6) builder.addAddress(TUN_ADDRESS.getIpV6Address(), IP_V6_PREFIX_LENGTH);
+        service.cacheDnsServers(serverEntity.getId(), dnsServers);
+        NetDiag.info("dns_config connection=%d mode=%s dnsV6=%b tunV6=%b perApp=%s",
+                connectionId, dns.custom ? "CUSTOM" : "NODE", dns.ipv6 != null, dns.tunnelV6, perAppVpnMode.name());
     }
 
     @androidx.annotation.RequiresApi(api = Build.VERSION_CODES.TIRAMISU)

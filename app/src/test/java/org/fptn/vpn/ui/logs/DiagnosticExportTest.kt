@@ -48,6 +48,12 @@ class DiagnosticExportTest {
 
     @Test fun recoveryAndLifecycleIncludeOnlySafeMetadata() {
         val records = listOf(
+            "selection mode=PINNED",
+            "selection mode=AUTO",
+            "restore_failed node=1 login=true used=3 max=35 threshold=15 next=SCAN",
+            "auto_alternatives skipped=1 candidates=7",
+            "auto_retry used=5 max=35 delaySec=2 code=ALL_SERVERS_UNREACHABLE",
+            "dns_config connection=1 mode=CUSTOM dnsV6=false tunV6=true perApp=ONLY_ALLOWED",
             "lifecycle event=STOP source=HOME state=RECONNECTING",
             "previous_exit timeMs=1 reason=3 status=0 importance=100",
             "recovery action=REBUILD node=1 used=4",
@@ -57,7 +63,8 @@ class DiagnosticExportTest {
             "package_event action=ADDED replacing=false listed=true connection=1",
         )
         val input = records + listOf("package_event package=private", "lifecycle phone=123",
-            "recovery token=private", "channel_ready address=private")
+            "recovery token=private", "channel_ready address=private",
+            "dns_config address=private", "dns_config ip=192.0.2.1", "selection username=private")
         temp.newFile("2026-03-05.log").writeText(
             input.joinToString("\n") { "2026-03-05 11:00:00.001|I|NetDiag|" + it },
         )

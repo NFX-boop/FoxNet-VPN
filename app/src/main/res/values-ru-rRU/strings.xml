@@ -95,7 +95,7 @@
     <string name="find_fastest_server_timeout">Время поиска сервера истекло</string>
     <string name="all_servers_are_unreachable">Не удалось подключиться через эту сеть</string>
     <string name="connect_to_server_error">Не удалось подключиться к выбранному серверу</string>
-    <string name="dns_server_error">Ошибка сети! Не удалось получить DNS сервер!</string>
+    <string name="dns_server_error">Не удалось настроить DNS. Проверьте адрес в дополнительных настройках.</string>
     <string name="waiting_for_network">Ожидание сети...</string>
     <string name="no_active_internet_connections">Нет подключения к интернету!</string>
     <string name="reconnecting_failed">Переподключение не удалось!</string>
@@ -190,10 +190,11 @@
     <string name="domain_blacklist_hint">example.com</string>
 
     <string name="custom_dns_title">Пользовательский DNS:</string>
-    <string name="custom_dns_description">Использовать пользовательский DNS.</string>
+    <string name="custom_dns_description">После переподключения FoxNet передаст Android только указанный DNS для VPN. Если он не отвечает, сайты могут не открываться. Выключите эту настройку, чтобы вернуть DNS ноды.</string>
     <string name="custom_dns_enable">Включить пользовательский DNS</string>
-    <string name="custom_dns_hint">IPv4-адрес DNS (например, 8.8.8.8)</string>
-    <string name="custom_dns_invalid">Неверный IPv4-адрес</string>
+    <string name="custom_dns_hint">IPv4-адрес DNS</string>
+    <string name="custom_dns_empty">Пока поле пустое, FoxNet использует DNS ноды.</string>
+    <string name="custom_dns_invalid">Неверный IPv4. Укажите адрес или выключите пользовательский DNS.</string>
     <string name="reset_to_default_button">Восстановить по умолчанию</string>
     <string name="reset_to_default_success">Дополнительные настройки сброшены по умолчанию</string>
     <string name="speed_notification_title">Уведомления:</string>
@@ -378,7 +379,7 @@
     <string name="per_app_retry">Повторить</string>
     <string name="per_app_no_apps">Нет приложений для отображения</string>
     <string name="custom_dns_field_label">IPv4-адрес DNS</string>
-    <string name="custom_dns_field_example">Например, 8.8.8.8</string>
+    <string name="custom_dns_field_example">Четыре числа через точку</string>
     <string name="server_premium_badge">Premium</string>
     <string name="server_selected">Выбранный сервер</string>
     <string name="server_set_favorite">Сделать избранным</string>

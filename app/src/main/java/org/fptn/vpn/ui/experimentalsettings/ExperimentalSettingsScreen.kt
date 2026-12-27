@@ -56,6 +56,7 @@ import com.foxnet.app.Constants
 import com.foxnet.app.enums.ConnectionState
 import com.foxnet.app.services.tile.FptnTileService
 import com.foxnet.app.services.vpn.FptnService
+import com.foxnet.app.services.vpn.VpnDns
 import com.foxnet.app.ui.common.BottomNavBar
 import com.foxnet.app.ui.common.LinkifiedText
 import com.foxnet.app.ui.common.MultilineTextInputDialog
@@ -91,7 +92,13 @@ fun ExperimentalSettingsScreen(
     var killSwitchEnabled by remember { mutableStateOf(SharedPrefUtils.getKillSwitchEnabled(context)) }
     var customDnsEnabled by remember { mutableStateOf(SharedPrefUtils.getCustomDnsEnabled(context)) }
     var customDnsInput by remember { mutableStateOf(SharedPrefUtils.getCustomDnsIpv4(context)) }
-    val customDnsValid = customDnsInput.isEmpty() || isValidDnsAddress(customDnsInput)
+    val customDnsValid = VpnDns.validOverride(customDnsInput)
+    fun editDns(value: String) {
+        val input = value.trim()
+        customDnsInput = input
+        // An incomplete draft cannot keep the previously displayed resolver active.
+        SharedPrefUtils.saveDnsInput(context, input)
+    }
     var showSpeedInNotification by remember { mutableStateOf(SharedPrefUtils.getShowSpeedInNotification(context)) }
     var showTrafficInNotification by remember { mutableStateOf(SharedPrefUtils.getShowTrafficInNotification(context)) }
     var showTrafficChart by remember { mutableStateOf(SharedPrefUtils.getShowTrafficChart(context)) }
@@ -304,24 +311,19 @@ fun ExperimentalSettingsScreen(
                     checked = customDnsEnabled,
                     onCheckedChange = {
                         customDnsEnabled = it
-                        SharedPrefUtils.saveCustomDnsEnabled(context, it)
+                        SharedPrefUtils.saveCustomDnsEnabled(context, it && customDnsValid)
                     },
                 )
                 if (customDnsEnabled) {
                     OutlinedTextField(
                         value = customDnsInput,
-                        onValueChange = { value ->
-                            val filtered = value.filter { it.isDigit() || it == '.' }
-                            customDnsInput = filtered
-                            if (isValidDnsAddress(filtered)) {
-                                SharedPrefUtils.saveCustomDnsIpv4(context, filtered)
-                            }
-                        },
+                        onValueChange = { value -> if (value.length <= 64) editDns(value) },
                         label = { Text(stringResource(R.string.custom_dns_field_label), fontSize = 12.sp) },
                         placeholder = { Text(stringResource(R.string.custom_dns_field_example), fontSize = 14.sp) },
                         isError = customDnsInput.isNotEmpty() && !customDnsValid,
-                        supportingText = if (customDnsInput.isNotEmpty() && !customDnsValid) {
-                            { Text(stringResource(R.string.custom_dns_invalid), fontSize = 12.sp) }
+                        supportingText = if (!customDnsValid) {
+                            { Text(stringResource(if (customDnsInput.isEmpty()) R.string.custom_dns_empty
+                                else R.string.custom_dns_invalid), fontSize = 12.sp) }
                         } else null,
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -345,7 +347,7 @@ fun ExperimentalSettingsScreen(
                             errorSupportingTextColor = Color(0xFFE77C7C),
                         ),
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -681,12 +683,4 @@ private fun initialFallbackThresholdProgress(context: android.content.Context): 
         if (FALLBACK_THRESHOLD_VALUES[i] >= saved) return i.toFloat()
     }
     return 1f
-}
-
-private fun isValidDnsAddress(value: String): Boolean {
-    val trimmed = value.trim()
-    if (trimmed.isEmpty()) return false
-    val parts = trimmed.split(".")
-    if (parts.size != 4) return false
-    return parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }
 }

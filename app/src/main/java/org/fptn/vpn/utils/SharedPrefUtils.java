@@ -32,6 +32,7 @@ import com.foxnet.app.enums.BypassCensorshipMethod;
 import com.foxnet.app.enums.ConnectionStrategy;
 import com.foxnet.app.enums.PerAppVpnMode;
 import com.foxnet.app.enums.SniSpoofingMode;
+import com.foxnet.app.services.vpn.VpnDns;
 
 import java.util.Collections;
 import java.util.Objects;
@@ -406,6 +407,15 @@ public class SharedPrefUtils {
     }
 
     /* Custom DNS */
+    public static void saveDnsInput(Context context, String input) {
+        boolean valid = VpnDns.validOverride(input);
+        context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(Constants.CUSTOM_DNS_ENABLED_PREF_KEY, valid)
+                .putString(Constants.CUSTOM_DNS_IPV4_PREF_KEY, valid ? input : "")
+                .apply();
+    }
+
     public static boolean getCustomDnsEnabled(Context context) {
         SharedPreferences sharedPreferences = context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE);
         return sharedPreferences.getBoolean(Constants.CUSTOM_DNS_ENABLED_PREF_KEY, false);
@@ -425,7 +435,6 @@ public class SharedPrefUtils {
     public static void saveCustomDnsIpv4(Context context, String ipv4) {
         SharedPreferences sharedPreferences = context.getSharedPreferences(Constants.APPLICATION_SHARED_PREFERENCES, Context.MODE_PRIVATE);
         sharedPreferences.edit().putString(Constants.CUSTOM_DNS_IPV4_PREF_KEY, ipv4).apply();
-        XLog.tag(TAG).d("Saved " + Constants.CUSTOM_DNS_IPV4_PREF_KEY + " = " + ipv4);
     }
 
     /* Speed in notification */
