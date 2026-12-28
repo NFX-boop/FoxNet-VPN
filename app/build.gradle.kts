@@ -4,6 +4,8 @@ import java.net.URL
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.Properties
 import java.util.zip.GZIPOutputStream
 import kotlin.concurrent.thread
@@ -287,27 +289,29 @@ tasks.register("downloadBlocklist") {
     group = "build"
     description = "Downloads StevenBlack unified hosts list and bundles it as a gzipped asset"
 
+    val fallback = file("blocklist/hosts.gz")
+    val offline = gradle.startParameter.isOffline
+    inputs.file(fallback)
+    inputs.property("offline", offline)
     val outputFile = file("src/main/res/raw/blocklist.gz")
     outputs.file(outputFile)
-    // Re-download only if the cached file is older than 7 days.
+    // A bundled snapshot should not delay the next online refresh by a week.
     outputs.upToDateWhen {
         val maxAgeMs = 7L * 24 * 60 * 60 * 1000
-        outputFile.exists() && (System.currentTimeMillis() - outputFile.lastModified()) < maxAgeMs
+        outputFile.isFile && (System.currentTimeMillis() - outputFile.lastModified()) < maxAgeMs &&
+            (offline || Files.mismatch(outputFile.toPath(), fallback.toPath()) != -1L)
     }
 
     doLast {
         outputFile.parentFile.mkdirs()
-        val sources = listOf(
-            // Disabled: hagezi ultimate adds ~257k domains on top! It causes memory issues.
-            // "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate-onlydomains.txt",
-            "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-        )
+        // Keep only the unified list. Combining extra lists increases device memory usage.
+        val src = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
         val maxAttempts = 3
         val retryDelayMs = 2_000L
         val connectTimeoutMs = 10_000
         val readTimeoutMs = 30_000
 
-        val contents = sources.map { src ->
+        val contents = if (offline) null else kotlin.run {
             var content: String? = null
 
             for (attempt in 1..maxAttempts) {
@@ -326,7 +330,17 @@ tasks.register("downloadBlocklist") {
                             throw IOException("HTTP $statusCode")
                         }
 
-                        content = connection.inputStream.bufferedReader().use { it.readText() }
+                        val body = connection.inputStream.bufferedReader().use { it.readText() }
+                        // A proxy can return an HTML error or a truncated list with HTTP 200.
+                        val declared = body.lineSequence()
+                            .firstOrNull { it.startsWith("# Number of unique domains:") }
+                            ?.substringAfter(':')?.replace(",", "")?.trim()?.toIntOrNull()
+                        val rules = body.lineSequence().count { it.startsWith("0.0.0.0 ") && it != "0.0.0.0 0.0.0.0" }
+                        if (!body.startsWith("# Title: StevenBlack/hosts") ||
+                            declared == null || declared <= 0 || rules < declared) {
+                            throw IOException("Invalid or incomplete hosts file")
+                        }
+                        content = body
                     } finally {
                         connection.disconnect()
                     }
@@ -340,17 +354,23 @@ tasks.register("downloadBlocklist") {
                 }
             }
 
-            content ?: throw GradleException(
-                "[blocklist] failed to download $src after $maxAttempts attempts",
-            )
+            content
         }
 
         val tmpFile = File(outputFile.path + ".tmp")
         try {
-            GZIPOutputStream(tmpFile.outputStream()).bufferedWriter().use { writer ->
-                for (content in contents) {
-                    writer.write(content)
-                    if (!content.endsWith("\n")) writer.newLine()
+            if (contents == null) {
+                val snapshot = fallback.readBytes()
+                val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(snapshot))
+                if (digest != "7fd97fc23e7d4ead82f50ba4f7f530bae1cf8318f80c8a7f660490adc1ea0d15") {
+                    throw GradleException("[blocklist] Bundled hosts.gz failed SHA-256 verification")
+                }
+                logger.warn("[blocklist] Using verified bundled StevenBlack/hosts snapshot (2026-12-18)")
+                tmpFile.writeBytes(snapshot)
+            } else {
+                GZIPOutputStream(tmpFile.outputStream()).bufferedWriter().use { writer ->
+                    writer.write(contents)
+                    if (!contents.endsWith("\n")) writer.newLine()
                 }
             }
 
@@ -370,6 +390,8 @@ tasks.register("downloadBlocklist") {
     }
 }
 
+// Fail fast on resource errors before spending an hour building native dependencies.
+tasks.named("conanInstall") { mustRunAfter("downloadBlocklist") }
 tasks.named("preBuild") { dependsOn("conanInstall", "downloadBlocklist") }
 
 // Configure matching tasks lazily, including tasks registered later by Android Gradle Plugin.
