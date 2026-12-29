@@ -1,5 +1,7 @@
 package com.foxnet.app.ui.common
 
+import com.foxnet.app.ui.theme.LocalPalette
+import com.foxnet.app.ui.theme.Secondary
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -27,12 +29,13 @@ fun LinkifiedText(
 ) {
     val linkStart = text.indexOf(linkText)
     val linkEnd = linkStart + linkText.length
-    val annotated = remember(text, linkText) {
+    val linkColor = if (LocalPalette.current.light) Secondary else Color(0xB3FFFFFFL)
+    val annotated = remember(text, linkText, linkColor) {
         buildAnnotatedString {
             append(text)
             if (linkStart >= 0) {
                 addStyle(
-                    SpanStyle(color = Color(0xB3FFFFFFL), textDecoration = TextDecoration.Underline),
+                    SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
                     linkStart,
                     linkEnd,
                 )

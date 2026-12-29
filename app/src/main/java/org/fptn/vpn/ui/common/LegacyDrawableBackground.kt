@@ -1,5 +1,7 @@
 package com.foxnet.app.ui.common
 
+import com.foxnet.app.ui.theme.LocalPalette
+import com.foxnet.app.ui.theme.backgroundModifier
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -24,6 +26,8 @@ import androidx.core.content.ContextCompat
  * element's own measured size, exactly like `android:background` never did for a View.
  */
 fun Modifier.legacyDrawableBackground(@DrawableRes id: Int): Modifier = composed {
+    val scheme = LocalPalette.current.backgroundModifier(id)
+    if (scheme != null) return@composed this.then(scheme)
     val context = LocalContext.current
     val drawable = remember(id) { ContextCompat.getDrawable(context, id) }
     if (drawable == null) {

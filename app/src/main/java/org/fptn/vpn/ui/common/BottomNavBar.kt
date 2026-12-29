@@ -1,5 +1,9 @@
 package com.foxnet.app.ui.common
 
+import com.foxnet.app.ui.theme.FoxPalettes
+import com.foxnet.app.ui.theme.LocalPalette
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.toArgb
 import android.content.res.ColorStateList
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -52,6 +56,16 @@ fun BottomNavBar(
 ) {
     val selectedItemId = if (isHomeScreen) R.id.menuHome else R.id.menuSettings
 
+    val palette = LocalPalette.current
+    val itemTint = remember(palette) {
+        ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(
+                palette.accent.toArgb(),
+                if (palette == FoxPalettes.classic) 0xFF475569.toInt() else palette.muted.toArgb(),
+            ),
+        )
+    }
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
@@ -62,15 +76,6 @@ fun BottomNavBar(
                 // Dark rounded panel look instead of the theme's flat bar.
                 background = ContextCompat.getDrawable(context, R.drawable.bottom_nav_bar_background)
                 elevation = 0f
-                val itemTint = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(
-                        context.getColor(R.color.bottom_nav_item_selected),
-                        context.getColor(R.color.bottom_nav_item_unselected),
-                    ),
-                )
-                itemIconTintList = itemTint
-                itemTextColor = itemTint
                 // The bar's own background must reach the real bottom edge of the screen
                 // (behind the gesture nav bar) rather than floating above it, so consume the
                 // navigation-bar inset here as bottom padding instead of letting an ancestor
@@ -95,6 +100,11 @@ fun BottomNavBar(
             // values once the view's state is settled.
             view.setOnItemSelectedListener(null)
             view.setOnItemReselectedListener(null)
+            if (view.itemIconTintList !== itemTint) {
+                view.itemIconTintList = itemTint
+                view.itemTextColor = itemTint
+                view.background?.mutate()?.setTint(palette.panel.toArgb())
+            }
 
             if (view.selectedItemId != selectedItemId) {
                 view.selectedItemId = selectedItemId

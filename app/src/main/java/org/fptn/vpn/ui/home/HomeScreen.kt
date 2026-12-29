@@ -1,5 +1,6 @@
 package com.foxnet.app.ui.home
 
+import com.foxnet.app.ui.theme.connectionButtonResource
 import android.Manifest
 import android.app.Activity
 import android.app.StatusBarManager
@@ -575,7 +576,9 @@ fun HomeScreen(
                     }
 
                     Image(
-                        painter = painterResource(if (connectionState == ConnectionState.CONNECTED) R.drawable.toggle_button_on else R.drawable.toggle_button_off),
+                        painter = painterResource(
+                            connectionButtonResource(connectionState == ConnectionState.CONNECTED),
+                        ),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier

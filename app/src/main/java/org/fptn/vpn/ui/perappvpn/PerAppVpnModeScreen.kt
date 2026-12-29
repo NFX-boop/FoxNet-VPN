@@ -1,5 +1,6 @@
 package com.foxnet.app.ui.perappvpn
 
+import com.foxnet.app.ui.theme.Panel
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -54,7 +55,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -104,7 +104,7 @@ fun PerAppVpnModeScreen(
     var splitTunnelEnabled by remember { mutableStateOf(SharedPrefUtils.getSplitTunnelDomainsEnabled(context)) }
     var showSplitTunnelDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
-    val cardColor = colorResource(R.color.better_background)
+    val cardColor = Panel
 
     LaunchedEffect(Unit) { viewModel.loadInstalledApps(context.packageManager) }
 
@@ -297,7 +297,7 @@ fun PerAppVpnModeScreen(
 private fun SettingsCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-            .background(colorResource(R.color.better_background), RoundedCornerShape(20.dp)).padding(12.dp),
+            .background(Panel, RoundedCornerShape(20.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) { content() }
 }

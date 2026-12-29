@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.foxnet.app.utils.token.Token;
 import com.foxnet.app.utils.token.ServerFromToken;
+import com.foxnet.app.utils.token.TokenPrefix;
 import org.brotli.dec.BrotliInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -31,17 +32,14 @@ public final class QrTokenValidator {
         if (raw == null) return Status.WRONG_FORMAT;
         if (raw.length() > MAX_ENCODED) return Status.DAMAGED;
         String token = raw.trim();
-        String prefix;
-        if (token.startsWith("fptnb:")) prefix = "fptnb:";
-        else if (token.startsWith("fptn://")) prefix = "fptn://";
-        else if (token.startsWith("fptn:")) prefix = "fptn:";
-        else return Status.WRONG_FORMAT;
-        String payload = token.substring(prefix.length()).replaceAll("\\s+", "");
+        TokenPrefix format = TokenPrefix.detect(token);
+        if (format == TokenPrefix.RAW) return Status.WRONG_FORMAT;
+        String payload = format.payload(token).replaceAll("\\s+", "");
         if (payload.isEmpty()) return Status.DAMAGED;
 
         try {
             byte[] bytes = Base64.getDecoder().decode(payload);
-            if (prefix.equals("fptnb:")) {
+            if (format.isCompressed()) {
                 try (InputStream in = new BrotliInputStream(new ByteArrayInputStream(bytes));
                      ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                     byte[] buffer = new byte[4096];

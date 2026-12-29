@@ -1,5 +1,6 @@
 package com.foxnet.app.ui.home
 
+import com.foxnet.app.ui.theme.Panel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.foxnet.app.R
@@ -53,7 +53,7 @@ internal fun PrivacyWarningDialog(
         AlertDialog(
             onDismissRequest = onDismiss,
             shape = RoundedCornerShape(24.dp),
-            containerColor = colorResource(R.color.better_background),
+            containerColor = Panel,
             tonalElevation = 0.dp,
             title = { Text(stringResource(R.string.privacy_title), color = White) },
             text = { Text(stringResource(R.string.privacy_short_body), color = White) },
@@ -75,7 +75,7 @@ internal fun PrivacyWarningDialog(
             onDismissRequest = onDismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            containerColor = colorResource(R.color.better_background),
+            containerColor = Panel,
             contentColor = White,
             tonalElevation = 0.dp,
             scrimColor = Color.Black.copy(alpha = 0.28f),

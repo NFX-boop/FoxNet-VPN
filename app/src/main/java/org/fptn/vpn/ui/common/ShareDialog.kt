@@ -1,5 +1,11 @@
 package com.foxnet.app.ui.common
 
+import com.foxnet.app.ui.theme.LocalPalette
+import com.foxnet.app.ui.theme.logoBacking
+import com.foxnet.app.ui.theme.FoxPalettes
+import com.foxnet.app.ui.theme.Secondary
+import androidx.compose.ui.graphics.ColorFilter
+import com.foxnet.app.ui.theme.Primary
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -43,7 +49,7 @@ fun ShareDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF00C1523),
+        containerColor = Primary.copy(alpha = 240f / 255f),
         tonalElevation = 0.dp,
         text = {
             Column(
@@ -58,7 +64,7 @@ fun ShareDialog(onDismiss: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
-                        .aspectRatio(6f),
+                        .aspectRatio(6f).logoBacking(),
                 )
                 Spacer(modifier = Modifier.height(18.dp))
                 Text(
@@ -141,6 +147,7 @@ private fun InfoLinkRow(icon: Int, html: String) {
     ) {
         Image(
             painter = painterResource(icon),
+            colorFilter = if (LocalPalette.current == FoxPalettes.classic) null else ColorFilter.tint(Secondary),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
         )

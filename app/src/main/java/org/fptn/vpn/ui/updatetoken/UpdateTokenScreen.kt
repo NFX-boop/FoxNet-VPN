@@ -1,5 +1,7 @@
 package com.foxnet.app.ui.updatetoken
 
+import com.foxnet.app.ui.theme.LocalPalette
+import com.foxnet.app.ui.theme.Secondary
 import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -54,6 +56,7 @@ import com.foxnet.app.R
 import com.foxnet.app.ui.qrscanner.QrScannerScreen
 import com.foxnet.app.ui.qrscanner.QrTokenValidator
 import com.foxnet.app.ui.qrscanner.ScanQrButton
+import com.foxnet.app.utils.token.TokenPrefix
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,7 +75,6 @@ import com.foxnet.app.exception.ErrorCode
 import com.foxnet.app.exception.PVNClientException
 
 private const val TAG = "UpdateTokenScreen"
-private val TOKEN_CLIPBOARD_PREFIXES = listOf("fptn:", "fptnb:")
 
 /**
  * Compose port of the legacy `UpdateTokenActivity` / `settings_layout_update_token.xml`.
@@ -106,7 +108,7 @@ fun UpdateTokenScreen(
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)?.text?.toString()?.trim()
-        if (text != null && TOKEN_CLIPBOARD_PREFIXES.any { text.startsWith(it) }) {
+        if (text != null && TokenPrefix.detect(text) != TokenPrefix.RAW) {
             qrImported = false
             tokenText = TextFieldValue(text, selection = TextRange(text.length))
         }
@@ -228,7 +230,7 @@ fun UpdateTokenScreen(
                     Icon(
                         painter = painterResource(R.drawable.ic_content_paste_24),
                         contentDescription = stringResource(R.string.paste_button),
-                        tint = Primary,
+                        tint = if (LocalPalette.current.light) Secondary else Primary,
                         modifier = Modifier
                             .size(24.dp)
                             .clickable { onPaste() },
@@ -236,7 +238,7 @@ fun UpdateTokenScreen(
                     Icon(
                         painter = painterResource(R.drawable.ic_baseline_close_24),
                         contentDescription = stringResource(R.string.clear_button),
-                        tint = Primary,
+                        tint = if (LocalPalette.current.light) Secondary else Primary,
                         modifier = Modifier
                             .padding(start = 12.dp)
                             .size(24.dp)

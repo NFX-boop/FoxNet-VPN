@@ -1,5 +1,9 @@
 package com.foxnet.app.ui.bypassmethod
 
+import com.foxnet.app.ui.theme.LocalPalette
+import com.foxnet.app.ui.theme.FoxPalettes
+import com.foxnet.app.ui.theme.Secondary
+import androidx.compose.ui.graphics.ColorFilter
 import android.content.ComponentName
 import android.content.ServiceConnection
 import android.os.IBinder
@@ -237,6 +241,7 @@ fun BypassMethodsScreen(
         ) {
             Image(
                 painter = painterResource(R.drawable.ic_app_24),
+                colorFilter = if (LocalPalette.current == FoxPalettes.classic) null else ColorFilter.tint(Secondary),
                 contentDescription = null,
                 modifier = Modifier
                     .padding(top = 30.dp)
@@ -452,7 +457,7 @@ fun BypassMethodsScreen(
                             } else {
                                 stringResource(R.string.auto_select_sni)
                             },
-                            color = if (toggleChecked) White else Primary,
+                            color = if (toggleChecked && LocalPalette.current == FoxPalettes.classic) White else Primary,
                             fontSize = 16.sp,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -529,6 +534,7 @@ private fun CardHeader(title: String, icon: Int) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Image(
             painter = painterResource(icon),
+            colorFilter = if (LocalPalette.current == FoxPalettes.classic) null else ColorFilter.tint(Secondary),
             contentDescription = null,
             modifier = Modifier
                 .padding(start = 4.dp, end = 12.dp)

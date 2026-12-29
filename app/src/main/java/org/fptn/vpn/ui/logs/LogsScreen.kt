@@ -225,7 +225,7 @@ fun LogsScreen(
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                                .background(Color(0xFF0C1523)),
+                                .background(Primary),
                         ) {
                             LazyColumn(state = listState) {
                                 if (state.hasMoreBefore) {

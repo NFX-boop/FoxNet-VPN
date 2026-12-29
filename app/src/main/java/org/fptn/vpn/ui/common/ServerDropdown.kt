@@ -1,5 +1,7 @@
 package com.foxnet.app.ui.common
 
+import com.foxnet.app.ui.theme.Panel
+import com.foxnet.app.ui.theme.PanelDivider
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,12 +74,12 @@ fun HomeServerDropdown(
                 // Home reserves the same slot in both states. The header is
                 // measured first, only the rows occupy the remaining height.
                 Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)
-                    .clip(RoundedCornerShape(20.dp)).background(Color(0xFF242C39))
+                    .clip(RoundedCornerShape(20.dp)).background(Panel)
                     .verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
             ) {
                 servers.forEachIndexed { index, server ->
                     if (index > 0) {
-                        HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Color(0xFF354052))
+                        HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = PanelDivider)
                     }
                     val key = if (server.IsAuto()) null else directory.keyFor(server)
                     val isFavorite = key != null && favorite?.id == server.id
@@ -150,13 +152,13 @@ fun ServerDropdown(
                 .width(with(density) { anchorWidthPx.toDp() })
                 .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.65f).dp),
             shape = RoundedCornerShape(20.dp),
-            containerColor = Color(0xFF242C39),
+            containerColor = Panel,
         ) {
             servers.forEachIndexed { index, server ->
                 if (index > 0) {
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 12.dp),
-                        color = Color(0xFF354052),
+                        color = PanelDivider,
                     )
                 }
                 DropdownMenuItem(

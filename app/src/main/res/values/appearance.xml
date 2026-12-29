@@ -1,0 +1,4 @@
+<resources>
+    <string name="appearance_section">Interface</string>
+    <string name="appearance_palette">Color scheme</string>
+</resources>

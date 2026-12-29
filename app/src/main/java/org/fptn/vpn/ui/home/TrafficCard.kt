@@ -1,5 +1,7 @@
 package com.foxnet.app.ui.home
 
+import com.foxnet.app.ui.theme.LocalPalette
+import com.foxnet.app.ui.theme.FoxPalettes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -46,7 +48,9 @@ fun TrafficCard(
     speedSample: LongArray?,
     modifier: Modifier = Modifier,
 ) {
-    val dividerColor = Color(0x26FFFFFF)
+    val palette = LocalPalette.current
+    val caption = if (palette == FoxPalettes.classic) Color(0x80FFFFFF) else palette.muted
+    val dividerColor = if (palette == FoxPalettes.classic) Color(0x26FFFFFF) else palette.text.copy(alpha = .15f)
     Column(
         modifier = modifier
             .legacyDrawableBackground(R.drawable.round_settings_back_white10_20)
@@ -82,7 +86,7 @@ fun TrafficCard(
                 Image(
                     painter = painterResource(R.drawable.upload),
                     contentDescription = null,
-                    colorFilter = ColorFilter.tint(Color(0xFF38BDF8)),
+                    colorFilter = ColorFilter.tint(palette.detail),
                     modifier = Modifier
                         .size(dimensionResource(R.dimen.traffic_icon_size))
                         .padding(start = 8.dp),
@@ -112,12 +116,12 @@ fun TrafficCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 10.dp), horizontalAlignment = Alignment.End) {
-                Text(text = stringResource(R.string.traffic_download), color = Color(0x80FFFFFF), fontSize = 10.sp)
+                Text(text = stringResource(R.string.traffic_download), color = caption, fontSize = 10.sp)
                 Text(text = downloadTraffic, color = White, fontSize = 14.sp)
             }
             Box(modifier = Modifier.width(1.dp).height(30.dp).background(dividerColor))
             Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
-                Text(text = stringResource(R.string.traffic_upload), color = Color(0x80FFFFFF), fontSize = 10.sp)
+                Text(text = stringResource(R.string.traffic_upload), color = caption, fontSize = 10.sp)
                 Text(text = uploadTraffic, color = White, fontSize = 14.sp)
             }
         }

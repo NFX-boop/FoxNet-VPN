@@ -1,5 +1,10 @@
 package com.foxnet.app.ui.experimentalsettings
 
+import com.foxnet.app.ui.theme.LocalSelectPalette
+import com.foxnet.app.ui.theme.FoxPalettes
+import com.foxnet.app.ui.theme.PalettePicker
+import com.foxnet.app.ui.theme.LocalPalette
+import androidx.compose.material3.MaterialTheme
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
@@ -86,6 +91,7 @@ fun ExperimentalSettingsScreen(
     onNavigateSettings: () -> Unit,
 ) {
     val context = LocalContext.current
+    val selectPalette = LocalSelectPalette.current
     var showShareDialog by remember { mutableStateOf(false) }
     var showDomainBlacklistDialog by remember { mutableStateOf(false) }
 
@@ -119,6 +125,7 @@ fun ExperimentalSettingsScreen(
     var tileButtonUsedUp by remember { mutableStateOf(false) }
 
     fun resetToDefault() {
+        selectPalette(FoxPalettes.classic)
         killSwitchEnabled = false
         customDnsEnabled = false
         customDnsInput = ""
@@ -334,17 +341,17 @@ fun ExperimentalSettingsScreen(
                             unfocusedContainerColor = Primary,
                             errorContainerColor = Primary,
                             cursorColor = Secondary,
-                            errorCursorColor = Color(0xFFE77C7C),
+                            errorCursorColor = if (LocalPalette.current.light) MaterialTheme.colorScheme.error else Color(0xFFE77C7C),
                             focusedBorderColor = Secondary,
                             unfocusedBorderColor = Color(0xFF64748B),
-                            errorBorderColor = Color(0xFFE77C7C),
+                            errorBorderColor = if (LocalPalette.current.light) MaterialTheme.colorScheme.error else Color(0xFFE77C7C),
                             focusedLabelColor = Secondary,
                             unfocusedLabelColor = Hint,
-                            errorLabelColor = Color(0xFFE77C7C),
+                            errorLabelColor = if (LocalPalette.current.light) MaterialTheme.colorScheme.error else Color(0xFFE77C7C),
                             focusedPlaceholderColor = Hint,
                             unfocusedPlaceholderColor = Hint,
                             errorPlaceholderColor = Hint,
-                            errorSupportingTextColor = Color(0xFFE77C7C),
+                            errorSupportingTextColor = if (LocalPalette.current.light) MaterialTheme.colorScheme.error else Color(0xFFE77C7C),
                         ),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
@@ -561,6 +568,11 @@ fun ExperimentalSettingsScreen(
                         },
                     )
                 }
+            }
+
+            ExperimentalCard {
+                CardTitle(stringResource(R.string.appearance_section))
+                PalettePicker()
             }
 
             Text(

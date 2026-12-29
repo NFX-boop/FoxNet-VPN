@@ -1,5 +1,6 @@
 package com.foxnet.app.ui.common
 
+import com.foxnet.app.ui.theme.Panel
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -98,11 +99,11 @@ fun <T> LegacySpinner(
                 .width(with(density) { anchorWidthPx.toDp() })
                 .heightIn(max = DROPDOWN_ITEM_HEIGHT * maxVisibleItems + DROPDOWN_VERTICAL_PADDING),
             shape = RoundedCornerShape(20.dp),
-            containerColor = Color(0xFF242C39),
+            containerColor = Panel,
         ) {
             items.forEach { item ->
                 DropdownMenuItem(
-                    text = { Text(label(item), color = Color.White) },
+                    text = { Text(label(item), color = White) },
                     onClick = {
                         onSelect(item)
                         expanded = false

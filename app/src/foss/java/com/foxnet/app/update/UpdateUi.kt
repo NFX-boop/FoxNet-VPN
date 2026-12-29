@@ -1,5 +1,6 @@
 package com.foxnet.app.update
 
+import com.foxnet.app.ui.theme.Panel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +50,7 @@ internal fun HomeUpdateBanner(resumed: Boolean, connectionIdle: Boolean, modifie
     Box(modifier) {
         if (show) {
             Column(
-                Modifier.fillMaxWidth().background(Color(0xFF242C39), RoundedCornerShape(18.dp)).padding(8.dp),
+                Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(18.dp)).padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 UpdateActions(state, connectionIdle)

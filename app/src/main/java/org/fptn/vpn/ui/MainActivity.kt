@@ -1,5 +1,9 @@
 package com.foxnet.app.ui
 
+import com.foxnet.app.ui.theme.LocalPalette
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.view.WindowCompat
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -39,6 +43,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             navController = rememberNavController()
             FptnTheme {
+                val light = LocalPalette.current.light
+                if (Build.VERSION.SDK_INT >= 35) {
+                    LaunchedEffect(light) {
+                        val bars = WindowCompat.getInsetsController(window, window.decorView)
+                        bars.isAppearanceLightStatusBars = light
+                        bars.isAppearanceLightNavigationBars = light
+                    }
+                }
                 AppNavHost(
                     navController = navController,
                     startRoute = startRoute,

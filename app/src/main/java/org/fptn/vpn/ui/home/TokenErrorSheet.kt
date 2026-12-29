@@ -1,5 +1,6 @@
 package com.foxnet.app.ui.home
 
+import com.foxnet.app.ui.theme.Panel
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,7 +47,7 @@ fun TokenErrorSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        containerColor = colorResource(R.color.better_background),
+        containerColor = Panel,
         contentColor = White,
         tonalElevation = 0.dp,
         scrimColor = Color.Black.copy(alpha = 0.28f),

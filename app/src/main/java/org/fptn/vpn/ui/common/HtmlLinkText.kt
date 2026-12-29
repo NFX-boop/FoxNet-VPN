@@ -1,5 +1,6 @@
 package com.foxnet.app.ui.common
 
+import com.foxnet.app.ui.theme.TealAccent
 import android.graphics.Typeface
 import android.text.Html
 import android.text.method.LinkMovementMethod
@@ -31,6 +32,7 @@ fun HtmlLinkText(
     padding: PaddingValues = PaddingValues(0.dp),
     bold: Boolean = false,
 ) {
+    val linkColor = TealAccent.toArgb()
     val density = LocalDensity.current
     val paddingLeft = with(density) { padding.calculateLeftPadding(LayoutDirection.Ltr).roundToPx() }
     val paddingTop = with(density) { padding.calculateTopPadding().roundToPx() }
@@ -47,8 +49,7 @@ fun HtmlLinkText(
         update = { textView ->
             textView.text = Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY)
             if (color != Color.Unspecified) textView.setTextColor(color.toArgb())
-            // FoxNet palette: links are always the link blue (#38BDF8), regardless of text color.
-            textView.setLinkTextColor(Color(0xFF38BDF8).toArgb())
+            textView.setLinkTextColor(linkColor)
             if (fontSize != TextUnit.Unspecified) textView.textSize = fontSize.value
             textView.setTypeface(textView.typeface, if (bold) Typeface.BOLD else Typeface.NORMAL)
             textView.setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom)

@@ -1,5 +1,10 @@
 package com.foxnet.app.ui.settings
 
+import com.foxnet.app.ui.theme.LocalPalette
+import com.foxnet.app.ui.theme.logoBacking
+import com.foxnet.app.ui.theme.FoxPalettes
+import com.foxnet.app.ui.theme.Secondary
+import androidx.compose.ui.graphics.ColorFilter
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -141,7 +146,7 @@ fun SettingsScreen(
                     .padding(top = 30.dp)
                     .padding(horizontal = 48.dp)
                     .fillMaxWidth()
-                    .aspectRatio(6f),
+                    .aspectRatio(6f).logoBacking(),
             )
             Text(
                 text = appVersion,
@@ -177,6 +182,7 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
                         painter = painterResource(R.drawable.ic_smartphone_24),
+                        colorFilter = if (LocalPalette.current == FoxPalettes.classic) null else ColorFilter.tint(Secondary),
                         contentDescription = null,
                         modifier = Modifier.size(32.dp),
                     )
@@ -396,6 +402,7 @@ private fun SettingsNavRow(
         ) {
             Image(
                 painter = painterResource(icon),
+                colorFilter = if (LocalPalette.current == FoxPalettes.classic) null else ColorFilter.tint(Secondary),
                 contentDescription = null,
                 modifier = Modifier.size(32.dp),
             )
@@ -409,6 +416,7 @@ private fun SettingsNavRow(
             )
             Image(
                 painter = painterResource(R.drawable.ic_outline_arrow_forward_ios_16),
+                colorFilter = if (LocalPalette.current == FoxPalettes.classic) null else ColorFilter.tint(Secondary),
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
             )

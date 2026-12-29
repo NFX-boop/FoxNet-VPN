@@ -62,11 +62,11 @@ public final class TokenUtils {
         if (normalized.isEmpty()) {
             throw new PVNClientException(ErrorCode.ACCESS_TOKEN_FORMAT_ERROR);
         }
-        boolean compressed = normalized.startsWith("fptnb:");
-        String clearedToken = normalized.replaceFirst("^(?:fptn://|fptn:|fptnb:)", "");
+        TokenPrefix format = TokenPrefix.detect(normalized);
+        String clearedToken = format.payload(normalized);
         try {
             String decodedToken;
-            if (compressed) {
+            if (format.isCompressed()) {
                 decodedToken = BrotliUtils.decodeBrotliString(clearedToken);
             } else {
                 decodedToken = new String(Base64.getDecoder().decode(clearedToken));

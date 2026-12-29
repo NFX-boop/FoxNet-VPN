@@ -1,5 +1,6 @@
 package com.foxnet.app.ui.home
 
+import com.foxnet.app.ui.theme.Panel
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -28,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -47,7 +47,7 @@ import com.foxnet.app.ui.theme.White
 fun TokenReminderDialog(onUpdateToken: () -> Unit, onLater: () -> Unit) {
     AlertDialog(
         shape = RoundedCornerShape(24.dp),
-        containerColor = colorResource(R.color.better_background),
+        containerColor = Panel,
         tonalElevation = 0.dp,
         titleContentColor = White,
         textContentColor = White,
@@ -68,7 +68,7 @@ fun TokenReminderDialog(onUpdateToken: () -> Unit, onLater: () -> Unit) {
 fun VpnSwitchDialog(onSwitch: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         shape = RoundedCornerShape(24.dp),
-        containerColor = colorResource(R.color.better_background),
+        containerColor = Panel,
         tonalElevation = 0.dp,
         titleContentColor = White,
         textContentColor = White,
@@ -89,7 +89,7 @@ fun VpnSwitchDialog(onSwitch: () -> Unit, onCancel: () -> Unit) {
 fun VpnSetupErrorDialog(messageRes: Int, onOk: () -> Unit, onOpenVpnSettings: () -> Unit) {
     AlertDialog(
         shape = RoundedCornerShape(24.dp),
-        containerColor = colorResource(R.color.better_background),
+        containerColor = Panel,
         tonalElevation = 0.dp,
         titleContentColor = White,
         textContentColor = White,
@@ -131,7 +131,7 @@ fun BackgroundSetupDialog(
         }
         AlertDialog(
             shape = RoundedCornerShape(24.dp),
-            containerColor = colorResource(R.color.better_background),
+            containerColor = Panel,
             tonalElevation = 0.dp,
             titleContentColor = White,
             textContentColor = White,
@@ -156,7 +156,7 @@ fun BackgroundSetupDialog(
     }
     AlertDialog(
         shape = RoundedCornerShape(24.dp),
-        containerColor = colorResource(R.color.better_background),
+        containerColor = Panel,
         tonalElevation = 0.dp,
         titleContentColor = White,
         textContentColor = White,
@@ -264,7 +264,7 @@ fun ConnectFailedHelpDialog(
 ) {
     AlertDialog(
         shape = RoundedCornerShape(24.dp),
-        containerColor = colorResource(R.color.better_background),
+        containerColor = Panel,
         tonalElevation = 0.dp,
         titleContentColor = White,
         textContentColor = White,

@@ -1,5 +1,7 @@
 package com.foxnet.app.ui.common
 
+import com.foxnet.app.ui.theme.LocalPalette
+import com.foxnet.app.ui.theme.FoxPalettes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,14 +51,21 @@ internal fun ServerNameLabel(name: String, modifier: Modifier = Modifier) {
             modifier = Modifier.weight(1f, fill = false),
         )
         if (display.premium) {
+            val palette = LocalPalette.current
+            val classic = palette == FoxPalettes.classic
+            val detail = when {
+                classic -> Color(0xFFB9C9D8)
+                palette.light || palette.code == "#R4SK" -> palette.accent
+                else -> palette.detail
+            }
             Text(
                 text = stringResource(R.string.server_premium_badge),
-                color = Color(0xFFB9C9D8), fontSize = 10.sp, lineHeight = 13.sp,
+                color = detail, fontSize = 10.sp, lineHeight = 13.sp,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1, softWrap = false,
                 modifier = Modifier
-                    .background(Color(0xFF2B3541), RoundedCornerShape(50))
-                    .border(0.5.dp, Color(0xFF566473), RoundedCornerShape(50))
+                    .background(if (classic) Color(0xFF2B3541) else detail.copy(alpha = .08f), RoundedCornerShape(50))
+                    .border(0.5.dp, if (classic) Color(0xFF566473) else detail.copy(alpha = .6f), RoundedCornerShape(50))
                     .padding(horizontal = 6.dp, vertical = 1.dp),
             )
         }
