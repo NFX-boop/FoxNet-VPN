@@ -1,6 +1,9 @@
 package com.foxnet.app.ui.home
 
 import com.foxnet.app.ui.theme.connectionButtonResource
+import com.foxnet.app.ui.theme.connectionBackdrop
+import com.foxnet.app.ui.theme.LocalPalette
+import androidx.compose.ui.text.font.FontWeight
 import android.Manifest
 import android.app.Activity
 import android.app.StatusBarManager
@@ -571,8 +574,15 @@ fun HomeScreen(
                             .then(if (showConnectedUi) Modifier else Modifier.semantics { hideFromAccessibility() })
                             .onSizeChanged { size -> timerHeight = with(density) { size.height.toDp() } },
                     ) {
-                        Text(text = stringResource(R.string.connection_time), color = White)
-                        Text(text = timerText, color = White, modifier = Modifier.padding(bottom = 4.dp))
+                        Text(text = stringResource(R.string.connection_time), color = White, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = timerText,
+                            color = LocalPalette.current.timer,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            letterSpacing = 0.5.sp,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
                     }
 
                     Image(
@@ -583,6 +593,7 @@ fun HomeScreen(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .size(actualButton)
+                            .connectionBackdrop()
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -655,6 +666,7 @@ fun HomeScreen(
                             downloadTraffic = downloadTraffic,
                             uploadTraffic = uploadTraffic,
                             showChart = showTrafficChart,
+                            connected = connectionState == ConnectionState.CONNECTED,
                             speedSample = speedSample,
                             modifier = Modifier
                                 .fillMaxWidth()

@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
@@ -35,7 +36,7 @@ internal fun AnimatedConnectionStatus(
     modifier: Modifier = Modifier,
 ) {
     if (!animate || !text.endsWith("...")) {
-        Text(text = text, color = color, modifier = modifier)
+        Text(text = text, color = color, fontWeight = FontWeight.Bold, modifier = modifier)
         return
     }
 
@@ -57,6 +58,7 @@ internal fun AnimatedConnectionStatus(
 
     Text(
         text = styled,
+        fontWeight = FontWeight.Bold,
         color = color,
         onTextLayout = { layout = it },
         modifier = modifier.drawWithContent {

@@ -1,4 +1,5 @@
 <resources>
     <string name="appearance_section">Интерфейс</string>
     <string name="appearance_palette">Цветовая схема</string>
+    <string name="traffic_waiting">Ожидание данных</string>
 </resources>

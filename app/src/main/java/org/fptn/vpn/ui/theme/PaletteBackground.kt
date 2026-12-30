@@ -7,6 +7,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
@@ -45,3 +48,22 @@ internal fun FoxPalette.backgroundModifier(id: Int): Modifier? {
 internal fun Modifier.logoBacking(): Modifier = if (LocalPalette.current.light) {
     background(FoxPalettes.classic.background, RoundedCornerShape(12.dp)).padding(6.dp)
 } else this
+
+// Only draw behind the original transparent PNG. The ring and mascot are never tinted.
+@Composable
+internal fun Modifier.connectionBackdrop(): Modifier {
+    val palette = LocalPalette.current
+    if (!palette.light) return this
+    val cool = palette.code == "#K1MN"
+    return drawWithCache {
+        val center = if (cool) Color(0xFFA5C9DA) else Color(0xFFDBB8C2)
+        val edge = if (cool) Color(0xFF6488A9) else Color(0xFF9B7C98)
+        val outer = if (cool) Color(0x2E637AA5) else Color(0x2EA08098)
+        val shadow = Brush.radialGradient(
+            .18f to center, .79f to edge, .81f to edge,
+            .85f to outer, .97f to outer.copy(alpha = 0f),
+            radius = size.minDimension.coerceAtLeast(1f) / 2f,
+        )
+        onDrawBehind { drawRect(shadow, alpha = .25f) }
+    }
+}
