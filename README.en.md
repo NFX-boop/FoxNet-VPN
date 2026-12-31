@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/NFX-boop/FoxNet-VPN/releases/latest"><img src="docs/android-en.svg" width="43%" alt="Download APK for Android"></a>
   &nbsp;
-  <a><img src="docs/windows-en.svg" width="43%" alt="Windows version unavailable"></a>
+  <picture><img src="docs/windows-en.svg" width="43%" alt="Windows version unavailable"></picture>
 </p>
 
 **FoxNet VPN** is an open-source VPN client for Android 8.0 and later. Route traffic from all apps or just the ones you choose. You need an access token to sign in. Your token determines which servers appear in the list.
