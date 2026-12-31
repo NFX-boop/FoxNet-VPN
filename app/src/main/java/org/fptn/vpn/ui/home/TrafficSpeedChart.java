@@ -121,6 +121,17 @@ public class TrafficSpeedChart extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        // The extra slot during a slide intentionally travels outside the viewport.
+        // Clip the whole pass, including the gradient fills, dashes and round caps.
+        int checkpoint = canvas.save();
+        try {
+            if (canvas.clipRect(0, 0, getWidth(), getHeight())) drawChart(canvas);
+        } finally {
+            canvas.restoreToCount(checkpoint);
+        }
+    }
+
+    private void drawChart(Canvas canvas) {
         float w = getWidth(), h = getHeight();
         for (int i = 1; i < 4; i++) {
             float y = h * i / 4f;
@@ -132,40 +143,49 @@ public class TrafficSpeedChart extends View {
         // Expand immediately for a new peak. Ease down when an old peak expires.
         float scale = window.scale() + Math.max(0f, previousScale - window.scale()) * (1f - progress);
         float factor = baseline / scale;
-        if (window.size() == 1) {
-            canvas.drawPoint(w - density, baseline - window.rate(false, 0) * factor, download);
-            canvas.drawPoint(w - density, baseline - window.rate(true, 0) * factor, upload);
-            return;
+        for (int first = 0; first < window.size(); ) {
+            int last = window.segmentEnd(first);
+            if (first == last) {
+                float x = window.slot(first, progress) * step;
+                if (first == window.size() - 1) x = Math.min(x, w - density);
+                canvas.drawPoint(x, baseline - window.rate(false, first) * factor, download);
+                canvas.drawPoint(x, baseline - window.rate(true, first) * factor, upload);
+            } else {
+                buildCurve(downPath, false, first, last, baseline, step, factor);
+                buildCurve(upPath, true, first, last, baseline, step, factor);
+                // Close each fill separately so it cannot bridge a gap in either line.
+                float left = window.slot(first, progress) * step;
+                float right = window.slot(last, progress) * step;
+                fill(canvas, downPath, downFill, left, right);
+                fill(canvas, upPath, upFill, left, right);
+                canvas.drawPath(downPath, download);
+                canvas.drawPath(upPath, upload);
+            }
+            first = last + 1;
         }
-        buildCurve(downPath, false, baseline, step, factor);
-        buildCurve(upPath, true, baseline, step, factor);
-        // Both fills go below both strokes, so a crossing never hides the other line.
-        fill(canvas, downPath, downFill, step);
-        fill(canvas, upPath, upFill, step);
-        canvas.drawPath(downPath, download);
-        canvas.drawPath(upPath, upload);
     }
 
-    private void fill(Canvas canvas, Path line, Paint paint, float step) {
+    private void fill(Canvas canvas, Path line, Paint paint, float left, float right) {
         area.set(line);
-        area.lineTo(window.slot(window.size() - 1, progress) * step, getHeight());
-        area.lineTo(window.slot(0, progress) * step, getHeight());
+        area.lineTo(right, getHeight());
+        area.lineTo(left, getHeight());
         area.close();
         canvas.drawPath(area, paint);
     }
 
-    private void buildCurve(Path line, boolean up, float baseline, float step, float factor) {
+    private void buildCurve(Path line, boolean up, int first, int last,
+                            float baseline, float step, float factor) {
         line.rewind();
-        float x = window.slot(0, progress) * step;
+        float x = window.slot(first, progress) * step;
         // An expired peak may be orders of magnitude larger than the new scale.
         // Bound its offscreen tail to avoid tessellating a huge dashed segment.
-        float y = Math.max(0f, baseline - window.rate(up, 0) * factor);
+        float y = Math.max(0f, baseline - window.rate(up, first) * factor);
         float slope = 0f;
         line.moveTo(x, y);
-        for (int i = 1; i < window.size(); i++) {
+        for (int i = first + 1; i <= last; i++) {
             float nextY = baseline - window.rate(up, i) * factor;
             float nextSlope = 0f;
-            if (i + 1 < window.size()) {
+            if (i < last) {
                 float afterY = baseline - window.rate(up, i + 1) * factor;
                 nextSlope = TrafficWindow.tangent(nextY - y, afterY - nextY);
             }

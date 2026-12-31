@@ -42,14 +42,43 @@ public class TrafficWindowTest {
         }
     }
 
-    @Test public void pauseStartsANewTraceAndZeroIsARealReading() {
-        window.add(0, 500_000, 10);
-        window.add(0, 0, 1010);
-        assertEquals(2, window.size());
-        window.add(0, 0, 7010);
-        assertEquals(1, window.size());
+    @Test public void resumeKeepsBothSeriesAndSeparatesMissingSamples() {
+        for (int i = 0; i < 21; i++) window.add(125_000, 500_000, i * 1000L);
+        window.add(0, 0, 30_000);
+        assertEquals(22, window.size());
+        assertEquals(20, window.segmentEnd(0));
+        assertEquals(21, window.segmentEnd(21));
+        assertEquals(1f, window.rate(false, 20), DELTA);
+        assertEquals(4f, window.rate(true, 20), DELTA);
+        assertEquals(5f, window.scale(), DELTA);
+        assertEquals(0f, window.rate(true, 21), DELTA);
+        window.add(125_000, 0, 31_000);
+        assertEquals(22, window.segmentEnd(21));
+    }
+
+    @Test public void gapBoundaryAndRepeatedPauses() {
+        window.add(0, 0, 0);
+        window.add(0, 0, 3000);
+        window.add(0, 0, 6001);
+        window.add(0, 0, 66_001);
+        assertEquals(1, window.segmentEnd(0));
+        assertEquals(2, window.segmentEnd(2));
+        assertEquals(3, window.segmentEnd(3));
         assertEquals(.00125f, window.scale(), DELTA);
-        assertEquals(0f, window.rate(true, 0), DELTA);
+    }
+
+    @Test public void gapsMoveWithTheWindowAndExpireAlongWithOldPeaks() {
+        for (int i = 0; i < 44; i++) window.add(0, 250_000, i * 1000L);
+        window.add(1, 0, 80_000);
+        for (int i = 1; i <= 43; i++) {
+            window.add(0, 0, 80_000 + i * 1000L);
+            assertEquals(43 - i, window.segmentEnd(0));
+            assertEquals(44, window.segmentEnd(44 - i));
+        }
+        assertEquals(.00125f, window.scale(), DELTA);
+        window.add(0, 0, 124_000);
+        assertEquals(44, window.segmentEnd(0));
+        assertEquals(1, window.firstVisible());
     }
 
     @Test public void noFalsePeaksBetweenReadings() {

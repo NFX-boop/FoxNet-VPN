@@ -7,18 +7,23 @@ final class TrafficWindow {
     private static final float FLOOR_MBPS = 0.001f;
     private final float[] down = new float[VISIBLE + 1];
     private final float[] up = new float[VISIBLE + 1];
+    private final boolean[] gapBefore = new boolean[VISIBLE + 1];
     private int size;
     private long lastTime;
     private float peak;
 
     void add(long downloadBytesPerSec, long uploadBytesPerSec, long now) {
-        if (size > 0 && now - lastTime > MAX_GAP_MS) size = 0;
+        // A paused UI has no samples for the missing interval. Keep the existing trace
+        // and start a separate segment without inserting zeros or polling in background.
+        boolean gap = size > 0 && now - lastTime > MAX_GAP_MS;
         lastTime = now;
         if (size == down.length) {
             System.arraycopy(down, 1, down, 0, VISIBLE);
             System.arraycopy(up, 1, up, 0, VISIBLE);
+            System.arraycopy(gapBefore, 1, gapBefore, 0, VISIBLE);
             size--;
         }
+        gapBefore[size] = gap;
         down[size] = Math.max(0L, downloadBytesPerSec) / 125_000f;
         up[size] = Math.max(0L, uploadBytesPerSec) / 125_000f;
         size++;
@@ -32,6 +37,13 @@ final class TrafficWindow {
     int firstVisible() { return Math.max(0, size - VISIBLE); }
     float scale() { return peak * 1.25f; }
     float rate(boolean upload, int index) { return (upload ? up : down)[index]; }
+
+    // Last sample in this continuous run, inclusive.
+    int segmentEnd(int start) {
+        int end = start;
+        while (end + 1 < size && !gapBefore[end + 1]) end++;
+        return end;
+    }
 
     // Right-align short histories. Never stretch two readings over the full chart.
     float slot(int index, float progress) {
